@@ -81,7 +81,7 @@ function peopleOf(x,room){
   if(room==='anuncios'||room==='geral')return st||mb;
   if(room==='adms')return rk(x.role)>=rk(LD);
   if(room==='recrutadores')return rk(x.role)>=rk('RECRUTADOR');
-  if(LROOMS.includes(room))return (x.lang||'pt')===room&&(mb||st);
+  if(LROOMS.includes(room))return ((x.lang||'pt')===room||prefsOf(x).extra.includes(room))&&(mb||st);
   return mb&&String(x.div).toLowerCase()===room;
 }
 async function isMuted(env,uid){
@@ -92,7 +92,7 @@ function canRoom(u,room){
   const st=STAFF.includes(u.role);
   if(room==='global')return st;
   if(room==='anuncios'||room==='geral')return st||!!u.is_member;
-  if(LROOMS.includes(room))return st||(!!u.is_member&&(u.lang||'pt')===room);
+  if(LROOMS.includes(room))return st||(!!u.is_member&&((u.lang||'pt')===room||prefsOf(u).extra.includes(room)));
   if(/^(dm|qk):\d+:\d+$/.test(room)){const p=room.split(':');return +p[1]===u.id||+p[2]===u.id}
   if(room==='adms')return rk(u.role)>=rk(LD);
   if(room==='recrutadores')return rk(u.role)>=rk('RECRUTADOR');
@@ -124,9 +124,17 @@ async function promo(env,m){
   }
 }
 
+let READY=0;
+async function ensure(env){
+  if(READY)return;
+  const S=["ALTER TABLE users ADD COLUMN lang TEXT DEFAULT 'pt'","ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''","ALTER TABLE users ADD COLUMN prefs TEXT DEFAULT '{}'","ALTER TABLE users ADD COLUMN online INTEGER DEFAULT 0","ALTER TABLE users ADD COLUMN last_seen INTEGER DEFAULT 0","ALTER TABLE messages ADD COLUMN cid TEXT","CREATE UNIQUE INDEX IF NOT EXISTS ux_msg_cid ON messages(cid)","CREATE TABLE IF NOT EXISTS friends(a INTEGER,b INTEGER,status TEXT,ts INTEGER,PRIMARY KEY(a,b))","CREATE TABLE IF NOT EXISTS room_info(room TEXT PRIMARY KEY,img TEXT,descr TEXT,by_nick TEXT,ts INTEGER)"];
+  for(const s of S){try{await env.DB.prepare(s).run()}catch(e){}}
+  READY=1;
+}
 export default {
   async fetch(req,env){
     if(req.method==='OPTIONS')return new Response(null,{headers:CORS});
+    await ensure(env);
     const p=new URL(req.url).pathname;
     const body=req.method==='POST'?await req.json().catch(()=>({})):{};
     const u=await getMe(req,env);
