@@ -6,6 +6,15 @@ const TEXT_MODEL='openai/gpt-oss-120b',VISION_MODEL='qwen/qwen3.8-27b';
 const T={ACADEMY:[250,250,250],OFC:[350,350,300]};
 const NEXT={ACADEMY:'OFC',OFC:'ELITE'};
 const HELLO='Olá! Eu sou o bot da STK.\nPara entrar na guilda, envie aqui no chat um print das suas skills (tela de status do Rucoy) mostrando o seu nick. Depois a equipe confere e responde por aqui.';
+const LANGS=['pt','es','en'],LROOMS=['es','en'];
+const HELLOS={es:'¡Hola! Soy el bot de STK.\nPara entrar al gremio, envía aquí en el chat una captura de tu pantalla de skills de Rucoy mostrando tu nick. Después el equipo la revisa y te responde por aquí.',en:'Hi! I am the STK bot.\nTo join the guild, send a screenshot of your Rucoy skills screen showing your nick here in the chat. Then the staff will check it and reply here.'};
+const days=n=>n<=5?1:n<20?2:Math.floor(n/10)+1;
+function estText(m){
+  const t=T[m.div];if(!t)return '';
+  const r=[['Knight',t[0]-m.k],['Archer',t[1]-m.a],['Mage',t[2]-m.m]].sort((a,b)=>a[1]-b[1])[0],n=Math.max(0,r[1]),d=days(n);
+  return `Faltam ${n} de ${r[0]} para a ${NEXT[m.div]} (cerca de ${d} dia${d>1?'s':''}).`;
+}
+const LABEL={global:'Chat global da equipe',anuncios:'Anúncios',adms:'Chat dos ADMs',recrutadores:'Chat dos Recrutadores',geral:'Chat geral',es:'Chat Español',en:'English chat',academy:'STK Academy',ofc:'STK OFC',elite:'STK Elite'};
 const CORS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'GET, POST, OPTIONS'};
 const J=(d,s=200)=>new Response(JSON.stringify(d),{status:s,headers:{...CORS,'Content-Type':'application/json'}});
 const rk=r=>RK.indexOf(r);
@@ -35,7 +44,7 @@ async function hashPw(pw,salt){
   return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:100000,hash:'SHA-256'},k,256));
 }
 async function getMe(req,env){
-  const t=(req.headers.get('Authorization')||'').replace('Bearer ','');
+  const t=(req.headers.get('Authorization')||'').replace('Bearer ','')||new URL(req.url).searchParams.get('t')||'';
   if(!t)return null;
   return await q(env,'SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=?',t).first();
 }
@@ -52,6 +61,29 @@ async function sysMsg(env,room,body){
   if(l&&l.body===body&&now()-l.ts<60000)return;
   await q(env,'INSERT INTO messages(room,user_id,body,img,reply_id,ts) VALUES(?,0,?,NULL,NULL,?)',room,body,now()).run();
 }
+const purgeQ=env=>q(env,"DELETE FROM messages WHERE room LIKE 'qk:%' AND ts<?",now()-3600000).run();
+async function welcome(env,m){
+  const D=m.div,es=estText(m);
+  await sysMsg(env,D.toLowerCase(),`Seja bem-vindo à ${D}, ${m.nick}!${es?'\n'+es:''}`);
+  await q(env,'INSERT INTO notes(t,b,ts) VALUES(?,?,?)','NOVO MEMBRO',`${m.nick} entrou na STK e foi para a ${D}. Bem-vindo!`,now()).run();
+}
+async function skNote(env,t,n){
+  const up=[];
+  if(n.k>t.k)up.push(`Knight ${t.k} → ${n.k}`);
+  if(n.a>t.a)up.push(`Archer ${t.a} → ${n.a}`);
+  if(n.m>t.m)up.push(`Mage ${t.m} → ${n.m}`);
+  if(n.d>t.d)up.push(`Defesa ${t.d} → ${n.d}`);
+  if(up.length)await q(env,'INSERT INTO notes(t,b,ts) VALUES(?,?,?)','SKILLS ATUALIZADAS',`${t.nick} subiu: ${up.join(', ')}.`,now()).run();
+}
+function peopleOf(x,room){
+  const st=STAFF.includes(x.role),mb=!!x.is_member;
+  if(room==='global')return st;
+  if(room==='anuncios'||room==='geral')return st||mb;
+  if(room==='adms')return rk(x.role)>=rk(LD);
+  if(room==='recrutadores')return rk(x.role)>=rk('RECRUTADOR');
+  if(LROOMS.includes(room))return (x.lang||'pt')===room&&(mb||st);
+  return mb&&String(x.div).toLowerCase()===room;
+}
 async function isMuted(env,uid){
   const m=await q(env,'SELECT until FROM mutes WHERE user_id=?',uid).first();
   return !!m&&(m.until==0||m.until>now());
@@ -59,7 +91,9 @@ async function isMuted(env,uid){
 function canRoom(u,room){
   const st=STAFF.includes(u.role);
   if(room==='global')return st;
-  if(room==='anuncios')return st||!!u.is_member;
+  if(room==='anuncios'||room==='geral')return st||!!u.is_member;
+  if(LROOMS.includes(room))return st||(!!u.is_member&&(u.lang||'pt')===room);
+  if(/^(dm|qk):\d+:\d+$/.test(room)){const p=room.split(':');return +p[1]===u.id||+p[2]===u.id}
   if(room==='adms')return rk(u.role)>=rk(LD);
   if(room==='recrutadores')return rk(u.role)>=rk('RECRUTADOR');
   if(room.startsWith('ped:'))return st||room==='ped:'+u.id;
@@ -68,7 +102,8 @@ function canRoom(u,room){
 }
 const canWrite=(u,room)=>room==='anuncios'?MOD.includes(u.role):canRoom(u,room);
 const canAct=(a,t)=>MOD.includes(a.role)&&rk(a.role)>rk(t.role)&&a.id!==t.id;
-const meOut=async(env,u)=>({id:u.id,nick:u.nick,role:u.role,div:u.div,is_member:!!u.is_member,muted:await isMuted(env,u.id)});
+const prefsOf=u=>{try{const p=JSON.parse(u.prefs||'{}');return{hidden:Array.isArray(p.hidden)?p.hidden:[],extra:Array.isArray(p.extra)?p.extra:[]}}catch{return{hidden:[],extra:[]}}};
+const meOut=async(env,u)=>({id:u.id,nick:u.nick,role:u.role,div:u.div,is_member:!!u.is_member,muted:await isMuted(env,u.id),lang:u.lang||'pt',bio:u.bio||'',prefs:prefsOf(u)});
 
 async function promo(env,m){
   for(;;){
@@ -97,16 +132,16 @@ export default {
     const u=await getMe(req,env);
     try{
       if(p==='/api/register'&&req.method==='POST'){
-        const nick=(body.nick||'').trim(),pw=body.senha||'';
+        const nick=(body.nick||'').trim(),pw=body.senha||'',lang=LANGS.includes(body.lang)?body.lang:'pt';
         if(!/^[\w. -]{2,20}$/.test(nick)||pw.length<6)return J({error:'Nick de 2 a 20 caracteres e senha de 6 ou mais.'},400);
         if(await q(env,'SELECT id FROM users WHERE nick=?',nick).first())return J({error:'Esse nick já existe.'},409);
         const c=await q(env,'SELECT COUNT(*) n FROM users').first();
         const role=c.n==0?'DONO':'MEMBRO',salt=rnd(),ph=await hashPw(pw,salt);
-        const r=await q(env,'INSERT INTO users(nick,role,div,pass_hash,salt,created,is_member) VALUES(?,?,?,?,?,?,0)',nick,role,'ACADEMY',ph,salt,now()).run();
+        const r=await q(env,'INSERT INTO users(nick,role,div,pass_hash,salt,created,is_member,lang) VALUES(?,?,?,?,?,?,0,?)',nick,role,'ACADEMY',ph,salt,now(),lang).run();
         const id=r.meta.last_row_id;
         await log(env,nick,'CONTA CRIADA',role);
-        if(role=='MEMBRO')await sysMsg(env,'ped:'+id,HELLO);
-        const x={id,nick,role,div:'ACADEMY',is_member:0};
+        if(role=='MEMBRO')await sysMsg(env,'ped:'+id,HELLOS[lang]||HELLO);
+        const x={id,nick,role,div:'ACADEMY',is_member:0,lang,bio:'',prefs:'{}'};
         return J({token:await newSession(env,id),user:await meOut(env,x)});
       }
       if(p==='/api/login'&&req.method==='POST'){
@@ -119,8 +154,8 @@ export default {
       if(p==='/api/me')return J(await meOut(env,u));
 
       if(p==='/api/users'){
-        const r=await q(env,'SELECT id,nick,role,div,is_member,k,a,m,d FROM users ORDER BY id').all();
-        return J(r.results);
+        const r=await q(env,'SELECT id,nick,role,div,is_member,k,a,m,d,lang,bio,last_seen,online FROM users ORDER BY id').all(),nt=now();
+        return J(r.results.map(x=>({id:x.id,nick:x.nick,role:x.role,div:x.div,is_member:x.is_member,k:x.k,a:x.a,m:x.m,d:x.d,lang:x.lang||'pt',bio:x.bio||'',seen:x.last_seen||0,on:x.online==1&&nt-(x.last_seen||0)<90000,off:Math.floor((nt-(x.last_seen||0))/60000)})));
       }
       if(p==='/api/members'){
         const mm=await q(env,'SELECT id,nick,role,div,k,a,m,d,joined FROM users WHERE is_member=1 ORDER BY id').all();
@@ -134,6 +169,7 @@ export default {
 
       if(p==='/api/messages'&&req.method==='GET'){
         const room=new URL(req.url).searchParams.get('room')||'';
+        if(room.startsWith('qk:'))await purgeQ(env);
         if(!canRoom(u,room))return J({error:'Sem acesso.'},403);
         const r=await q(env,"SELECT m.id,m.room,m.user_id,COALESCE(u.nick,'SISTEMA') nick,COALESCE(u.role,'SISTEMA') role,m.body,m.img,m.reply_id,m.deleted,m.ts FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.room=? ORDER BY m.id DESC LIMIT 150",room).all();
         return J(r.results.reverse());
@@ -145,9 +181,13 @@ export default {
         const text=(body.body||'').slice(0,500),img=body.img||null;
         if(!text&&!img)return J({error:'Mensagem vazia.'},400);
         if(img&&img.length>900000)return J({error:'Foto grande demais.'},413);
+        if(room.startsWith('qk:'))await purgeQ(env);
+        const cid=String(body.cid||'').slice(0,40)||null;
+        if(cid){const ex=await q(env,'SELECT id FROM messages WHERE cid=?',cid).first();if(ex)return J({id:ex.id})}
         const last=await q(env,'SELECT id,body,img,ts FROM messages WHERE room=? AND user_id=? ORDER BY id DESC LIMIT 1',room,u.id).first();
         if(last&&!img&&!last.img&&last.body===text&&now()-last.ts<4000)return J({id:last.id});
-        const r=await q(env,'INSERT INTO messages(room,user_id,body,img,reply_id,ts) VALUES(?,?,?,?,?,?)',room,u.id,text,img,body.reply_id||null,now()).run();
+        const r=await q(env,'INSERT OR IGNORE INTO messages(room,user_id,body,img,reply_id,ts,cid) VALUES(?,?,?,?,?,?,?)',room,u.id,text,img,body.reply_id||null,now(),cid).run();
+        if(!r.meta.changes&&cid){const ex=await q(env,'SELECT id FROM messages WHERE cid=?',cid).first();return J({id:ex?ex.id:0})}
         return J({id:r.meta.last_row_id});
       }
       if(p==='/api/delete'&&req.method==='POST'){
@@ -160,7 +200,8 @@ export default {
       }
       if(p==='/api/clear-room'&&req.method==='POST'){
         const room=body.room||'';
-        if(!MOD.includes(u.role)||!canRoom(u,room))return J({error:'Sem permissão.'},403);
+        const priv=/^(dm|qk):/.test(room);
+        if(!canRoom(u,room)||(!MOD.includes(u.role)&&!priv))return J({error:'Sem permissão.'},403);
         if(body.media){
           await q(env,"DELETE FROM messages WHERE room=? AND user_id!=0 AND img IS NOT NULL AND body=''",room).run();
           await q(env,'UPDATE messages SET img=NULL WHERE room=? AND img IS NOT NULL',room).run();
@@ -196,6 +237,7 @@ export default {
         }
         await q(env,'UPDATE users SET role=? WHERE id=?',n,t.id).run();
         await log(env,u.nick,'CARGO ALTERADO',`${t.nick}: ${t.role} → ${n}`);
+        await q(env,'INSERT INTO notes(t,b,ts) VALUES(?,?,?)','NOVO CARGO',`${t.nick} agora é ${n} (alterado por ${u.nick}).`,now()).run();
         return J({ok:true});
       }
 
@@ -223,7 +265,9 @@ export default {
         await q(env,"UPDATE applications SET status='aprovado',img=NULL WHERE user_id=? AND status='pendente'",t.id).run();
         await log(env,u.nick,'PEDIDO ACEITO',`${t.nick} (skills conferidas por ${u.nick})`);
         await sysMsg(env,'ped:'+t.id,`Pedido aceito por ${u.nick}. Bem-vindo à STK!`);
-        await promo(env,{id:t.id,nick:t.nick,div:'ACADEMY',k:a.k,a:a.a,m:a.m,d:a.d});
+        const mm={id:t.id,nick:t.nick,div:'ACADEMY',k:a.k,a:a.a,m:a.m,d:a.d};
+        await promo(env,mm);
+        await welcome(env,mm);
         return J({ok:true});
       }
       if(p==='/api/reject-app'&&req.method==='POST'){
@@ -242,6 +286,7 @@ export default {
         if(!t||!t.is_member)return J({error:'Membro não encontrado.'},404);
         const k=+body.k||0,a=+body.a||0,m=+body.m||0,d=+body.d||0;
         await q(env,'UPDATE users SET k=?,a=?,m=?,d=? WHERE id=?',k,a,m,d,t.id).run();
+        await skNote(env,t,{k,a,m,d});
         await log(env,u.nick,'SKILLS ATUALIZADAS',`${t.nick}: K${k} A${a} M${m} D${d} (conferidas por ${u.nick})`);
         await promo(env,{id:t.id,nick:t.nick,div:t.div,k,a,m,d});
         return J({ok:true});
@@ -277,6 +322,7 @@ export default {
         const t=await q(env,'SELECT * FROM users WHERE id=?',s.user_id).first();
         if(body.ok&&t){
           await q(env,'UPDATE users SET k=?,a=?,m=?,d=? WHERE id=?',s.k,s.a,s.m,s.d,t.id).run();
+          await skNote(env,t,{k:s.k,a:s.a,m:s.m,d:s.d});
           await log(env,u.nick,'SKILLS ATUALIZADAS (COM PROVA)',t.nick);
           await promo(env,{id:t.id,nick:t.nick,div:t.div,k:s.k,a:s.a,m:s.m,d:s.d});
         }else if(t)await log(env,u.nick,'ATUALIZAÇÃO RECUSADA',t.nick);
@@ -310,7 +356,7 @@ export default {
         const D=mm.div;
         await log(env,'IA','PEDIDO ACEITO',`${u.nick} (aceito pela IA)`);
         await sysMsg(env,'ped:'+u.id,`Bem-vindo à STK, ${u.nick}! A IA conferiu o seu print e você entrou na ${D}.`);
-        await sysMsg(env,D.toLowerCase(),`Seja bem-vindo à ${D}, ${u.nick}!`);
+        await sysMsg(env,D.toLowerCase(),`Seja bem-vindo à ${D}, ${u.nick}!${estText(mm)?'\n'+estText(mm):''}`);
         await sysMsgImg(env,'global',`${u.nick} entrou na guilda (aceito pela IA).\nSkills no print: Knight ${k}, Archer ${a}, Mage ${m}, Defesa ${d}.\nDivisão: ${D}.\nPrint enviado por ele:`,img);
         await q(env,'INSERT INTO notes(t,b,ts) VALUES(?,?,?)','NOVO MEMBRO',`${u.nick} entrou na STK pela IA com Knight ${k}, Archer ${a} e Mage ${m}, e foi para a ${D}. Bem-vindo!`,now()).run();
         return J({status:'joined',div:D,k,a,m,d});
@@ -347,6 +393,97 @@ export default {
         await promo(env,mm);
         return J({status:'updated',div:mm.div,k:nk,a:na,m:nm,d:nd});
       }
+      if(p==='/api/ping'&&req.method==='POST'){
+        await q(env,'UPDATE users SET online=1,last_seen=? WHERE id=?',now(),u.id).run();
+        return J({ok:true});
+      }
+      if(p==='/api/offline'&&req.method==='POST'){
+        await q(env,'UPDATE users SET online=0,last_seen=? WHERE id=?',now(),u.id).run();
+        return J({ok:true});
+      }
+      if(p==='/api/prefs'&&req.method==='POST'){
+        const sets=[],vals=[];
+        if(body.lang!==undefined){if(!LANGS.includes(body.lang))return J({error:'Idioma inválido.'},400);sets.push('lang=?');vals.push(body.lang)}
+        if(body.bio!==undefined){sets.push('bio=?');vals.push(String(body.bio||'').slice(0,200))}
+        if(body.prefs!==undefined){
+          const pf=body.prefs||{},cl=a=>(Array.isArray(a)?a:[]).map(x=>String(x).slice(0,40)).slice(0,80);
+          sets.push('prefs=?');vals.push(JSON.stringify({hidden:cl(pf.hidden),extra:cl(pf.extra)}));
+        }
+        if(!sets.length)return J({error:'Nada para salvar.'},400);
+        await q(env,`UPDATE users SET ${sets.join(',')} WHERE id=?`,...vals,u.id).run();
+        return J({ok:true});
+      }
+      if(p==='/api/friends'&&req.method==='GET'){
+        const r=await q(env,'SELECT a,b,status FROM friends WHERE a=? OR b=?',u.id,u.id).all();
+        const friends=[],incoming=[],outgoing=[];
+        for(const x of r.results){const o=x.a===u.id?x.b:x.a;if(x.status==='ok')friends.push(o);else if(x.b===u.id)incoming.push(o);else outgoing.push(o)}
+        return J({friends,incoming,outgoing});
+      }
+      if(p==='/api/friend'&&req.method==='POST'){
+        const t=await q(env,'SELECT id,nick FROM users WHERE id=?',body.user_id).first();
+        if(!t||t.id===u.id)return J({error:'Jogador não encontrado.'},404);
+        const ex=await q(env,'SELECT a,b,status FROM friends WHERE (a=? AND b=?) OR (a=? AND b=?)',u.id,t.id,t.id,u.id).first(),act=body.action;
+        if(act==='add'){
+          if(ex&&ex.status==='ok')return J({ok:true,status:'ok'});
+          if(ex&&ex.a===t.id){await q(env,"UPDATE friends SET status='ok' WHERE a=? AND b=?",t.id,u.id).run();return J({ok:true,status:'ok'})}
+          if(!ex)await q(env,"INSERT INTO friends(a,b,status,ts) VALUES(?,?,'pendente',?)",u.id,t.id,now()).run();
+          return J({ok:true,status:'pendente'});
+        }
+        if(act==='accept'){
+          if(!ex||ex.a!==t.id||ex.status==='ok')return J({error:'Sem pedido de amizade.'},404);
+          await q(env,"UPDATE friends SET status='ok' WHERE a=? AND b=?",t.id,u.id).run();
+          return J({ok:true});
+        }
+        if(act==='decline'||act==='remove'){
+          await q(env,'DELETE FROM friends WHERE (a=? AND b=?) OR (a=? AND b=?)',u.id,t.id,t.id,u.id).run();
+          return J({ok:true});
+        }
+        return J({error:'Ação inválida.'},400);
+      }
+      if(p==='/api/convos'&&req.method==='GET'){
+        await purgeQ(env);
+        const r=await q(env,"SELECT room,MAX(ts) ts FROM messages WHERE room LIKE 'dm:%' OR room LIKE 'qk:%' GROUP BY room ORDER BY ts DESC").all();
+        return J(r.results.filter(x=>canRoom(u,x.room)));
+      }
+      if(p==='/api/room-info'&&req.method==='GET'){
+        const room=new URL(req.url).searchParams.get('room')||'';
+        if(!canRoom(u,room)||/^(ped|dm|qk):/.test(room))return J({img:null,descr:'',people:[]});
+        const inf=await q(env,'SELECT img,descr,by_nick,ts FROM room_info WHERE room=?',room).first();
+        const us=await q(env,'SELECT id,nick,role,div,is_member,lang,last_seen,online FROM users ORDER BY id').all(),nt=now();
+        const people=us.results.filter(x=>peopleOf(x,room)).map(x=>({id:x.id,nick:x.nick,role:x.role,on:x.online==1&&nt-(x.last_seen||0)<90000}));
+        return J({img:inf?inf.img:null,descr:inf?inf.descr:'',by:inf?inf.by_nick:'',ts:inf?inf.ts:0,people});
+      }
+      if(p==='/api/room-info'&&req.method==='POST'){
+        const room=body.room||'';
+        if(!MOD.includes(u.role)||!canRoom(u,room)||/^(ped|dm|qk):/.test(room))return J({error:'Sem permissão.'},403);
+        const old=(await q(env,'SELECT img,descr FROM room_info WHERE room=?',room).first())||{img:null,descr:''};
+        const descr=body.descr!==undefined?String(body.descr||'').slice(0,300):(old.descr||'');
+        let img=old.img||null;
+        if(body.img!==undefined){img=body.img||null;if(img&&img.length>900000)return J({error:'Imagem grande demais.'},413)}
+        await q(env,'INSERT OR REPLACE INTO room_info(room,img,descr,by_nick,ts) VALUES(?,?,?,?,?)',room,img,descr,u.nick,now()).run();
+        const nm=LABEL[room]||('STK '+room.toUpperCase());
+        if(descr!==(old.descr||'')){
+          await sysMsg(env,room,`${u.nick} alterou a descrição do chat.`);
+          await q(env,'INSERT INTO notes(t,b,ts) VALUES(?,?,?)','CHAT ATUALIZADO',`${u.nick} alterou a descrição do chat ${nm}.`,now()).run();
+        }
+        if(img!==(old.img||null)){
+          await sysMsg(env,room,`${u.nick} ${img?'trocou':'removeu'} a imagem do chat.`);
+          await q(env,'INSERT INTO notes(t,b,ts) VALUES(?,?,?)','CHAT ATUALIZADO',`${u.nick} ${img?'trocou':'removeu'} a imagem do chat ${nm}.`,now()).run();
+        }
+        await log(env,u.nick,'CHAT EDITADO',nm);
+        return J({ok:true});
+      }
+      if(p==='/api/self-join'&&req.method==='POST'){
+        if(!MOD.includes(u.role))return J({error:'Sem permissão.'},403);
+        if(u.is_member)return J({error:'Você já é membro.'},400);
+        const k=nn(body.k),a=nn(body.a),m=nn(body.m),d=nn(body.d);
+        await q(env,'UPDATE users SET is_member=1,div=?,k=?,a=?,m=?,d=?,joined=? WHERE id=?','ACADEMY',k,a,m,d,now(),u.id).run();
+        const mm={id:u.id,nick:u.nick,div:'ACADEMY',k,a,m,d};
+        await promo(env,mm);
+        await welcome(env,mm);
+        await log(env,u.nick,'ENTROU NOS MEMBROS',`${u.nick} (skills informadas por ele)`);
+        return J({ok:true,div:mm.div});
+      }
       if(p==='/api/delete-app'&&req.method==='POST'){
         if(!STAFF.includes(u.role))return J({error:'Sem acesso.'},403);
         const t=await q(env,'SELECT * FROM users WHERE id=?',body.user_id).first();
@@ -368,6 +505,7 @@ export default {
         await q(env,'DELETE FROM promotions WHERE user_id=?',t.id).run();
         await q(env,'DELETE FROM messages WHERE user_id=?',t.id).run();
         await q(env,'DELETE FROM messages WHERE room=?','ped:'+t.id).run();
+        await q(env,'DELETE FROM friends WHERE a=? OR b=?',t.id,t.id).run();
         await q(env,'DELETE FROM users WHERE id=?',t.id).run();
         await log(env,u.nick,'CONTA EXCLUÍDA',t.nick);
         return J({ok:true});
