@@ -191,8 +191,9 @@ export default {
         if(!MOD.includes(u.role)&&u.role!==LD)return J({error:'Sem permissão.'},403);
         const n=body.role;
         if(!RK.includes(n))return J({error:'Cargo inválido.'},400);
-        if(rk(t.role)>=rk(u.role)||rk(n)>=rk(u.role))return J({error:'Sem permissão.'},403);
-        if((n==='DONO'||t.role==='DONO')&&u.id!==1)return J({error:'Só o fundador mexe em DONO.'},403);
+        if(u.role!=='DONO'){
+          if(rk(t.role)>=rk(u.role)||rk(n)>=rk(u.role))return J({error:'Sem permissão.'},403);
+        }
         await q(env,'UPDATE users SET role=? WHERE id=?',n,t.id).run();
         await log(env,u.nick,'CARGO ALTERADO',`${t.nick}: ${t.role} → ${n}`);
         return J({ok:true});
@@ -284,7 +285,7 @@ export default {
       }
 
       if(p==='/api/auto-join'&&req.method==='POST'){
-        if(u.is_member||u.role!=='MEMBRO')return J({error:'Você já é membro.'},400);
+        if(u.is_member)return J({error:'Você já é membro.'},400);
         const img=body.img||'';
         if(!img||img.length>900000)return J({error:'Print inválido ou grande demais.'},400);
         if(cool(u.id))return J({error:'Espere alguns segundos e tente de novo.'},429);
@@ -354,6 +355,21 @@ export default {
         await q(env,'DELETE FROM skill_requests WHERE user_id=?',t.id).run();
         await q(env,'DELETE FROM messages WHERE room=?','ped:'+t.id).run();
         await q(env,"DELETE FROM logs WHERE (action IN ('PEDIDO ACEITO','PEDIDO RECUSADO') AND substr(detail,1,?)=?) OR (action='CONTA CRIADA' AND who=?)",t.nick.length,t.nick,t.nick).run();
+        return J({ok:true});
+      }
+      if(p==='/api/delete-user'&&req.method==='POST'){
+        if(u.role!=='DONO')return J({error:'Só o DONO exclui contas.'},403);
+        const t=await q(env,'SELECT * FROM users WHERE id=?',body.user_id).first();
+        if(!t||t.id===u.id)return J({error:'Conta não encontrada.'},404);
+        await q(env,'DELETE FROM sessions WHERE user_id=?',t.id).run();
+        await q(env,'DELETE FROM mutes WHERE user_id=?',t.id).run();
+        await q(env,'DELETE FROM applications WHERE user_id=?',t.id).run();
+        await q(env,'DELETE FROM skill_requests WHERE user_id=?',t.id).run();
+        await q(env,'DELETE FROM promotions WHERE user_id=?',t.id).run();
+        await q(env,'DELETE FROM messages WHERE user_id=?',t.id).run();
+        await q(env,'DELETE FROM messages WHERE room=?','ped:'+t.id).run();
+        await q(env,'DELETE FROM users WHERE id=?',t.id).run();
+        await log(env,u.nick,'CONTA EXCLUÍDA',t.nick);
         return J({ok:true});
       }
       if(p==='/api/delete-log'&&req.method==='POST'){
