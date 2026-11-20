@@ -448,6 +448,10 @@ export default {
         }
         return J({error:'Ação inválida.'},400);
       }
+      if(p==='/api/msg-counts'&&req.method==='GET'){
+        const r=await q(env,"SELECT room,COUNT(*) n FROM messages WHERE user_id!=0 AND deleted=0 AND room NOT LIKE 'ped:%' AND room NOT LIKE 'dm:%' AND room NOT LIKE 'qk:%' GROUP BY room").all();
+        const o={};for(const x of r.results)o[x.room]=x.n;return J(o);
+      }
       if(p==='/api/convos'&&req.method==='GET'){
         await purgeQ(env);
         const r=await q(env,"SELECT room,MAX(ts) ts FROM messages WHERE room LIKE 'dm:%' OR room LIKE 'qk:%' GROUP BY room ORDER BY ts DESC").all();
