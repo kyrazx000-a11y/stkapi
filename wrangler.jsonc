@@ -1,0 +1,8 @@
+{
+  "name": "stkapi",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-18",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "stkguild", "database_id": "36f35c63-0cbc-451f-8417-903d573b7315" }
+  ]
+}
