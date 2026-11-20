@@ -24,7 +24,8 @@ const now=()=>Date.now();
 const q=(env,sql,...b)=>env.DB.prepare(sql).bind(...b);
 const strip=s=>String(s||'').replace(/<think>[\s\S]*?<\/think>/g,'').trim();
 const READ='Esta é uma captura de tela do Rucoy Online. Extraia o nick do personagem e os níveis de skill: Melee = knight, Distance = archer, Magic = mage, Defense = defense. Responda só JSON: {"nick":string|null,"knight":number|null,"archer":number|null,"mage":number|null,"defense":number|null}. Use null para o que não estiver visível.';
-const nn=v=>Math.min(2000,Math.max(0,Math.round(+v||0)));
+const nn=v=>Math.min(2000,Math.max(5,Math.round(+v||0)));
+const m5=v=>nn(v);
 const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const COOL=new Map();
 const cool=id=>{const t=COOL.get(id)||0;if(Date.now()-t<15000)return true;COOL.set(id,Date.now());return false};
@@ -60,6 +61,19 @@ async function sysMsg(env,room,body){
   const l=await q(env,'SELECT body,ts FROM messages WHERE room=? ORDER BY id DESC LIMIT 1',room).first();
   if(l&&l.body===body&&now()-l.ts<60000)return;
   await q(env,'INSERT INTO messages(room,user_id,body,img,reply_id,ts) VALUES(?,0,?,NULL,NULL,?)',room,body,now()).run();
+}
+async function staffNotif(env,text){
+  const us=(await q(env,'SELECT id,role FROM users').all()).results.filter(x=>STAFF.includes(x.role));
+  for(const x of us)await q(env,"INSERT INTO notifs(user_id,kind,text,room,from_nick,img,ts,read) VALUES(?,'revisao',?,'','IA',NULL,?,0)",x.id,text,now()).run();
+}
+async function notifyMsg(env,u,room,text,replyId){
+  const us=(await q(env,'SELECT id,nick,role,div,is_member,lang,prefs FROM users').all()).results;
+  const tags=[...text.matchAll(/@([^\s@]{2,20})/g)].map(m=>m[1].toLowerCase());
+  const t=new Map();
+  if(tags.includes('todos'))for(const x of us)if(x.id!==u.id&&canRoom(x,room))t.set(x.id,'todos');
+  for(const x of us)if(x.id!==u.id&&tags.includes(x.nick.toLowerCase())&&canRoom(x,room))t.set(x.id,'mencao');
+  if(replyId){const o=await q(env,'SELECT user_id FROM messages WHERE id=?',replyId).first();if(o&&o.user_id&&o.user_id!==u.id&&!t.has(o.user_id))t.set(o.user_id,'resposta')}
+  for(const [id,kind] of t)await q(env,'INSERT INTO notifs(user_id,kind,text,room,from_nick,img,ts,read) VALUES(?,?,?,?,?,NULL,?,0)',id,kind,text.slice(0,140),room,u.nick,now()).run();
 }
 const purgeQ=env=>q(env,"DELETE FROM messages WHERE room LIKE 'qk:%' AND ts<?",now()-3600000).run();
 async function welcome(env,m){
@@ -103,7 +117,7 @@ function canRoom(u,room){
 const canWrite=(u,room)=>room==='anuncios'?MOD.includes(u.role):canRoom(u,room);
 const canAct=(a,t)=>MOD.includes(a.role)&&rk(a.role)>rk(t.role)&&a.id!==t.id;
 const prefsOf=u=>{try{const p=JSON.parse(u.prefs||'{}');return{hidden:Array.isArray(p.hidden)?p.hidden:[],extra:Array.isArray(p.extra)?p.extra:[]}}catch{return{hidden:[],extra:[]}}};
-const meOut=async(env,u)=>({id:u.id,nick:u.nick,role:u.role,div:u.div,is_member:!!u.is_member,muted:await isMuted(env,u.id),lang:u.lang||'pt',bio:u.bio||'',prefs:prefsOf(u)});
+const meOut=async(env,u)=>({id:u.id,nick:u.nick,role:u.role,div:u.div,is_member:!!u.is_member,muted:await isMuted(env,u.id),lang:u.lang||'pt',bio:u.bio||'',prefs:prefsOf(u),avatar:u.avatar||'',formDone:!!u.form_done,rulesOk:!!u.rules_ok});
 
 async function promo(env,m){
   for(;;){
@@ -127,7 +141,7 @@ async function promo(env,m){
 let READY=0;
 async function ensure(env){
   if(READY)return;
-  const S=["ALTER TABLE users ADD COLUMN lang TEXT DEFAULT 'pt'","ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''","ALTER TABLE users ADD COLUMN prefs TEXT DEFAULT '{}'","ALTER TABLE users ADD COLUMN online INTEGER DEFAULT 0","ALTER TABLE users ADD COLUMN last_seen INTEGER DEFAULT 0","ALTER TABLE messages ADD COLUMN cid TEXT","CREATE UNIQUE INDEX IF NOT EXISTS ux_msg_cid ON messages(cid)","CREATE TABLE IF NOT EXISTS friends(a INTEGER,b INTEGER,status TEXT,ts INTEGER,PRIMARY KEY(a,b))","CREATE TABLE IF NOT EXISTS room_info(room TEXT PRIMARY KEY,img TEXT,descr TEXT,by_nick TEXT,ts INTEGER)"];
+  const S=["ALTER TABLE users ADD COLUMN lang TEXT DEFAULT 'pt'","ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''","ALTER TABLE users ADD COLUMN prefs TEXT DEFAULT '{}'","ALTER TABLE users ADD COLUMN online INTEGER DEFAULT 0","ALTER TABLE users ADD COLUMN last_seen INTEGER DEFAULT 0","ALTER TABLE messages ADD COLUMN cid TEXT","CREATE UNIQUE INDEX IF NOT EXISTS ux_msg_cid ON messages(cid)","CREATE TABLE IF NOT EXISTS friends(a INTEGER,b INTEGER,status TEXT,ts INTEGER,PRIMARY KEY(a,b))","CREATE TABLE IF NOT EXISTS room_info(room TEXT PRIMARY KEY,img TEXT,descr TEXT,by_nick TEXT,ts INTEGER)","ALTER TABLE users ADD COLUMN form TEXT DEFAULT ''","ALTER TABLE users ADD COLUMN form_done INTEGER DEFAULT 0","ALTER TABLE users ADD COLUMN rules_ok INTEGER DEFAULT 0","ALTER TABLE users ADD COLUMN avatar TEXT DEFAULT ''","CREATE TABLE IF NOT EXISTS notifs(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER,kind TEXT,text TEXT,room TEXT,from_nick TEXT,img TEXT,ts INTEGER,read INTEGER DEFAULT 0)"];
   for(const s of S){try{await env.DB.prepare(s).run()}catch(e){}}
   READY=1;
 }
@@ -145,7 +159,7 @@ export default {
         if(await q(env,'SELECT id FROM users WHERE nick=?',nick).first())return J({error:'Esse nick já existe.'},409);
         const c=await q(env,'SELECT COUNT(*) n FROM users').first();
         const role=c.n==0?'DONO':'MEMBRO',salt=rnd(),ph=await hashPw(pw,salt);
-        const r=await q(env,'INSERT INTO users(nick,role,div,pass_hash,salt,created,is_member,lang) VALUES(?,?,?,?,?,?,0,?)',nick,role,'ACADEMY',ph,salt,now(),lang).run();
+        const r=await q(env,'INSERT INTO users(nick,role,div,pass_hash,salt,created,is_member,lang,k,a,m,d) VALUES(?,?,?,?,?,?,0,?,5,5,5,5)',nick,role,'ACADEMY',ph,salt,now(),lang).run();
         const id=r.meta.last_row_id;
         await log(env,nick,'CONTA CRIADA',role);
         if(role=='MEMBRO')await sysMsg(env,'ped:'+id,HELLOS[lang]||HELLO);
@@ -162,8 +176,8 @@ export default {
       if(p==='/api/me')return J(await meOut(env,u));
 
       if(p==='/api/users'){
-        const r=await q(env,'SELECT id,nick,role,div,is_member,k,a,m,d,lang,bio,last_seen,online FROM users ORDER BY id').all(),nt=now();
-        return J(r.results.map(x=>({id:x.id,nick:x.nick,role:x.role,div:x.div,is_member:x.is_member,k:x.k,a:x.a,m:x.m,d:x.d,lang:x.lang||'pt',bio:x.bio||'',seen:x.last_seen||0,on:x.online==1&&nt-(x.last_seen||0)<90000,off:Math.floor((nt-(x.last_seen||0))/60000)})));
+        const r=await q(env,'SELECT id,nick,role,div,is_member,k,a,m,d,lang,bio,last_seen,online,avatar FROM users ORDER BY id').all(),nt=now();
+        return J(r.results.map(x=>({id:x.id,nick:x.nick,role:x.role,div:x.div,is_member:x.is_member,k:x.k,a:x.a,m:x.m,d:x.d,lang:x.lang||'pt',bio:x.bio||'',avatar:x.avatar||'',seen:x.last_seen||0,on:x.online==1&&nt-(x.last_seen||0)<90000,off:Math.floor((nt-(x.last_seen||0))/60000)})));
       }
       if(p==='/api/members'){
         const mm=await q(env,'SELECT id,nick,role,div,k,a,m,d,joined FROM users WHERE is_member=1 ORDER BY id').all();
@@ -196,6 +210,7 @@ export default {
         if(last&&!img&&!last.img&&last.body===text&&now()-last.ts<4000)return J({id:last.id});
         const r=await q(env,'INSERT OR IGNORE INTO messages(room,user_id,body,img,reply_id,ts,cid) VALUES(?,?,?,?,?,?,?)',room,u.id,text,img,body.reply_id||null,now(),cid).run();
         if(!r.meta.changes&&cid){const ex=await q(env,'SELECT id FROM messages WHERE cid=?',cid).first();return J({id:ex?ex.id:0})}
+        if(text)await notifyMsg(env,u,room,text,body.reply_id).catch(()=>{});
         return J({id:r.meta.last_row_id});
       }
       if(p==='/api/delete'&&req.method==='POST'){
@@ -211,9 +226,9 @@ export default {
         const priv=/^(dm|qk):/.test(room);
         if(!canRoom(u,room)||(!MOD.includes(u.role)&&!priv))return J({error:'Sem permissão.'},403);
         if(body.media){
-          await q(env,"DELETE FROM messages WHERE room=? AND user_id!=0 AND img IS NOT NULL AND body=''",room).run();
+          await q(env,"DELETE FROM messages WHERE room=? AND img IS NOT NULL AND body=''",room).run();
           await q(env,'UPDATE messages SET img=NULL WHERE room=? AND img IS NOT NULL',room).run();
-        }else await q(env,'DELETE FROM messages WHERE room=? AND user_id!=0',room).run();
+        }else await q(env,'DELETE FROM messages WHERE room=?',room).run();
         await log(env,u.nick,body.media?'PRINTS APAGADOS':'CHAT LIMPO',room);
         return J({ok:true});
       }
@@ -254,8 +269,8 @@ export default {
         const img=body.img||null;
         if(img&&img.length>900000)return J({error:'Foto grande demais.'},413);
         await q(env,"DELETE FROM applications WHERE user_id=? AND status='pendente'",u.id).run();
-        await q(env,'INSERT INTO applications(user_id,k,a,m,d,img,ts) VALUES(?,?,?,?,?,?,?)',u.id,+body.k||0,+body.a||0,+body.m||0,+body.d||0,img,now()).run();
-        await sysMsg(env,'ped:'+u.id,`${u.nick} enviou as skills: Knight ${+body.k||0}, Archer ${+body.a||0}, Mage ${+body.m||0}, Defesa ${+body.d||0}`);
+        await q(env,'INSERT INTO applications(user_id,k,a,m,d,img,ts) VALUES(?,?,?,?,?,?,?)',u.id,m5(body.k),m5(body.a),m5(body.m),m5(body.d),img,now()).run();
+        await sysMsg(env,'ped:'+u.id,`${u.nick} enviou as skills: Knight ${m5(body.k)}, Archer ${m5(body.a)}, Mage ${m5(body.m)}, Defesa ${m5(body.d)}`);
         return J({ok:true});
       }
       if(p==='/api/applications'&&req.method==='GET'){
@@ -292,7 +307,7 @@ export default {
         if(!STAFF.includes(u.role))return J({error:'Sem acesso.'},403);
         const t=await q(env,'SELECT * FROM users WHERE id=?',body.user_id).first();
         if(!t||!t.is_member)return J({error:'Membro não encontrado.'},404);
-        const k=+body.k||0,a=+body.a||0,m=+body.m||0,d=+body.d||0;
+        const k=m5(body.k),a=m5(body.a),m=m5(body.m),d=m5(body.d);
         await q(env,'UPDATE users SET k=?,a=?,m=?,d=? WHERE id=?',k,a,m,d,t.id).run();
         await skNote(env,t,{k,a,m,d});
         await log(env,u.nick,'SKILLS ATUALIZADAS',`${t.nick}: K${k} A${a} M${m} D${d} (conferidas por ${u.nick})`);
@@ -315,7 +330,7 @@ export default {
         if(!img)return J({error:'Anexe o print.'},400);
         if(img.length>900000)return J({error:'Foto grande demais.'},413);
         await q(env,"DELETE FROM skill_requests WHERE user_id=? AND status='pendente'",u.id).run();
-        await q(env,'INSERT INTO skill_requests(user_id,k,a,m,d,img,ts) VALUES(?,?,?,?,?,?,?)',u.id,+body.k||0,+body.a||0,+body.m||0,+body.d||0,img,now()).run();
+        await q(env,'INSERT INTO skill_requests(user_id,k,a,m,d,img,ts) VALUES(?,?,?,?,?,?,?)',u.id,m5(body.k),m5(body.a),m5(body.m),m5(body.d),img,now()).run();
         return J({ok:true});
       }
       if(p==='/api/skill-requests'&&req.method==='GET'){
@@ -346,15 +361,16 @@ export default {
         let r=null,why='';
         try{r=await readPrint(env,img)}catch(e){why='a IA não conseguiu ler o print'}
         const k=nn(r&&r.knight),a=nn(r&&r.archer),m=nn(r&&r.mage),d=nn(r&&r.defense);
-        const ok=!!r&&(k||a||m||d);
-        const same=ok&&!!r.nick&&norm(r.nick)===norm(u.nick);
+        const ok=!!r&&[r.knight,r.archer,r.mage,r.defense].some(v=>+v>0);
+        const same=ok;
         if(!why&&!ok)why='não achei as skills no print';
         if(!why&&!same)why=r.nick?`o nick no print (${r.nick}) é diferente do cadastro`:'não achei o nick no print';
         if(why){
-          const sk=ok?[k,a,m,d]:[+body.k||0,+body.a||0,+body.m||0,+body.d||0];
+          const sk=ok?[k,a,m,d]:[m5(body.k),m5(body.a),m5(body.m),m5(body.d)];
           await q(env,"DELETE FROM applications WHERE user_id=? AND status='pendente'",u.id).run();
           await q(env,'INSERT INTO applications(user_id,k,a,m,d,img,ts) VALUES(?,?,?,?,?,?,?)',u.id,sk[0],sk[1],sk[2],sk[3],img,now()).run();
           await sysMsg(env,'ped:'+u.id,`Não consegui confirmar sozinho (${why}). A equipe vai conferir o seu print.`);
+          await staffNotif(env,`Revisão de skills: ${u.nick} (${why}).`);
           return J({status:'review',why});
         }
         await q(env,'UPDATE users SET is_member=1,div=?,k=?,a=?,m=?,d=?,joined=? WHERE id=?','ACADEMY',k,a,m,d,now(),u.id).run();
@@ -377,13 +393,14 @@ export default {
         let r=null,why='';
         try{r=await readPrint(env,img)}catch(e){why='a IA não conseguiu ler o print'}
         const k=nn(r&&r.knight),a=nn(r&&r.archer),m=nn(r&&r.mage),d=nn(r&&r.defense);
-        const ok=!!r&&(k||a||m||d);
-        const same=ok&&!!r.nick&&norm(r.nick)===norm(u.nick);
+        const ok=!!r&&[r.knight,r.archer,r.mage,r.defense].some(v=>+v>0);
+        const same=ok;
         if(!why&&!ok)why='não achei as skills no print';
         if(!why&&!same)why=r.nick?`o nick no print (${r.nick}) é diferente do seu`:'não achei o nick no print';
         if(why){
           await q(env,"DELETE FROM skill_requests WHERE user_id=? AND status='pendente'",u.id).run();
           await q(env,'INSERT INTO skill_requests(user_id,k,a,m,d,img,ts) VALUES(?,?,?,?,?,?,?)',u.id,ok?k:u.k,ok?a:u.a,ok?m:u.m,ok?d:u.d,img,now()).run();
+          await staffNotif(env,`Revisão de skills: ${u.nick} (${why}).`);
           return J({status:'review',why});
         }
         const nk=Math.max(k,u.k),na=Math.max(a,u.a),nm=Math.max(m,u.m),nd=Math.max(d,u.d);
@@ -451,6 +468,42 @@ export default {
       if(p==='/api/msg-counts'&&req.method==='GET'){
         const r=await q(env,"SELECT room,COUNT(*) n FROM messages WHERE user_id!=0 AND deleted=0 AND room NOT LIKE 'ped:%' AND room NOT LIKE 'dm:%' AND room NOT LIKE 'qk:%' GROUP BY room").all();
         const o={};for(const x of r.results)o[x.room]=x.n;return J(o);
+      }
+      if(p==='/api/form'&&req.method==='POST'){
+        const a=body.answers||{},c={};
+        for(const k of ['nick','horas','onde','motivo','contato','lang'])c[k]=String(a[k]||'').trim().slice(0,300);
+        if(!c.nick||!c.horas||!c.onde||!c.motivo||!c.contato||!c.lang)return J({error:'Responda todas as perguntas.'},400);
+        const lang=LANGS.includes(c.lang)?c.lang:'pt';
+        await q(env,'UPDATE users SET form=?,form_done=1,lang=? WHERE id=?',JSON.stringify(c),lang,u.id).run();
+        await log(env,u.nick,'FORMULÁRIO',c.motivo.slice(0,80));
+        return J({ok:true});
+      }
+      if(p==='/api/rules'&&req.method==='POST'){
+        await q(env,'UPDATE users SET rules_ok=1 WHERE id=?',u.id).run();
+        return J({ok:true});
+      }
+      if(p==='/api/avatar'&&req.method==='POST'){
+        const img=String(body.img||'');
+        if(img&&!img.startsWith('data:image/'))return J({error:'Imagem inválida.'},400);
+        if(img.length>300000)return J({error:'Foto grande demais.'},413);
+        await q(env,'UPDATE users SET avatar=? WHERE id=?',img,u.id).run();
+        return J({ok:true});
+      }
+      if(p==='/api/notifs'&&req.method==='GET'){
+        const r=await q(env,'SELECT id,kind,text,room,from_nick,ts,read FROM notifs WHERE user_id=? ORDER BY id DESC LIMIT 40',u.id).all();
+        return J({unread:r.results.filter(x=>!x.read).length,items:r.results});
+      }
+      if(p==='/api/notifs/read'&&req.method==='POST'){
+        await q(env,'UPDATE notifs SET read=1 WHERE user_id=?',u.id).run();
+        return J({ok:true});
+      }
+      if(p==='/api/notify'&&req.method==='POST'){
+        if(!STAFF.includes(u.role))return J({error:'Sem acesso.'},403);
+        const t=await q(env,'SELECT id FROM users WHERE id=?',body.user_id).first();
+        const text=String(body.text||'').trim().slice(0,300);
+        if(!t||!text)return J({error:'Dados inválidos.'},400);
+        await q(env,"INSERT INTO notifs(user_id,kind,text,room,from_nick,img,ts,read) VALUES(?,'staff',?,'',?,NULL,?,0)",t.id,text,u.nick,now()).run();
+        return J({ok:true});
       }
       if(p==='/api/convos'&&req.method==='GET'){
         await purgeQ(env);
