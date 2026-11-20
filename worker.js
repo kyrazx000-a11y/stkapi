@@ -14,6 +14,22 @@ const rnd=(n=16)=>hex(crypto.getRandomValues(new Uint8Array(n)));
 const now=()=>Date.now();
 const q=(env,sql,...b)=>env.DB.prepare(sql).bind(...b);
 const strip=s=>String(s||'').replace(/<think>[\s\S]*?<\/think>/g,'').trim();
+const READ='Esta é uma captura de tela do Rucoy Online. Extraia o nick do personagem e os níveis de skill: Melee = knight, Distance = archer, Magic = mage, Defense = defense. Responda só JSON: {"nick":string|null,"knight":number|null,"archer":number|null,"mage":number|null,"defense":number|null}. Use null para o que não estiver visível.';
+const nn=v=>Math.min(2000,Math.max(0,Math.round(+v||0)));
+const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+const COOL=new Map();
+const cool=id=>{const t=COOL.get(id)||0;if(Date.now()-t<15000)return true;COOL.set(id,Date.now());return false};
+async function readPrint(env,img){
+  const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+env.GROQ_KEY},body:JSON.stringify({model:env.VISION_MODEL||VISION_MODEL,temperature:0,max_tokens:2000,messages:[{role:'user',content:[{type:'text',text:READ},{type:'image_url',image_url:{url:img}}]}]})});
+  const j=await r.json();
+  if(!r.ok)throw new Error((j.error&&j.error.message)||'Erro na leitura');
+  const m=strip(j.choices[0].message.content).match(/\{[\s\S]*\}/);
+  if(!m)throw new Error('resposta inválida');
+  return JSON.parse(m[0]);
+}
+async function sysMsgImg(env,room,body,img){
+  await q(env,'INSERT INTO messages(room,user_id,body,img,reply_id,ts) VALUES(?,0,?,?,NULL,?)',room,body,img,now()).run();
+}
 async function hashPw(pw,salt){
   const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);
   return hex(await crypto.subtle.deriveBits({name:'PBKDF2',salt:new TextEncoder().encode(salt),iterations:100000,hash:'SHA-256'},k,256));
@@ -267,6 +283,90 @@ export default {
         return J({ok:true});
       }
 
+      if(p==='/api/auto-join'&&req.method==='POST'){
+        if(u.is_member||u.role!=='MEMBRO')return J({error:'Você já é membro.'},400);
+        const img=body.img||'';
+        if(!img||img.length>900000)return J({error:'Print inválido ou grande demais.'},400);
+        if(cool(u.id))return J({error:'Espere alguns segundos e tente de novo.'},429);
+        let r=null,why='';
+        try{r=await readPrint(env,img)}catch(e){why='a IA não conseguiu ler o print'}
+        const k=nn(r&&r.knight),a=nn(r&&r.archer),m=nn(r&&r.mage),d=nn(r&&r.defense);
+        const ok=!!r&&(k||a||m||d);
+        const same=ok&&!!r.nick&&norm(r.nick)===norm(u.nick);
+        if(!why&&!ok)why='não achei as skills no print';
+        if(!why&&!same)why=r.nick?`o nick no print (${r.nick}) é diferente do cadastro`:'não achei o nick no print';
+        if(why){
+          const sk=ok?[k,a,m,d]:[+body.k||0,+body.a||0,+body.m||0,+body.d||0];
+          await q(env,"DELETE FROM applications WHERE user_id=? AND status='pendente'",u.id).run();
+          await q(env,'INSERT INTO applications(user_id,k,a,m,d,img,ts) VALUES(?,?,?,?,?,?,?)',u.id,sk[0],sk[1],sk[2],sk[3],img,now()).run();
+          await sysMsg(env,'ped:'+u.id,`Não consegui confirmar sozinho (${why}). A equipe vai conferir o seu print.`);
+          return J({status:'review',why});
+        }
+        await q(env,'UPDATE users SET is_member=1,div=?,k=?,a=?,m=?,d=?,joined=? WHERE id=?','ACADEMY',k,a,m,d,now(),u.id).run();
+        await q(env,"UPDATE applications SET status='aprovado',img=NULL WHERE user_id=? AND status='pendente'",u.id).run();
+        const mm={id:u.id,nick:u.nick,div:'ACADEMY',k,a,m,d};
+        await promo(env,mm);
+        const D=mm.div;
+        await log(env,'IA','PEDIDO ACEITO',`${u.nick} (aceito pela IA)`);
+        await sysMsg(env,'ped:'+u.id,`Bem-vindo à STK, ${u.nick}! A IA conferiu o seu print e você entrou na ${D}.`);
+        await sysMsg(env,D.toLowerCase(),`Seja bem-vindo à ${D}, ${u.nick}!`);
+        await sysMsgImg(env,'global',`${u.nick} entrou na guilda (aceito pela IA).\nSkills no print: Knight ${k}, Archer ${a}, Mage ${m}, Defesa ${d}.\nDivisão: ${D}.\nPrint enviado por ele:`,img);
+        await q(env,'INSERT INTO notes(t,b,ts) VALUES(?,?,?)','NOVO MEMBRO',`${u.nick} entrou na STK pela IA com Knight ${k}, Archer ${a} e Mage ${m}, e foi para a ${D}. Bem-vindo!`,now()).run();
+        return J({status:'joined',div:D,k,a,m,d});
+      }
+      if(p==='/api/skill-auto'&&req.method==='POST'){
+        if(!u.is_member)return J({error:'Só membros atualizam skills.'},403);
+        const img=body.img||'';
+        if(!img||img.length>900000)return J({error:'Print inválido ou grande demais.'},400);
+        if(cool(u.id))return J({error:'Espere alguns segundos e tente de novo.'},429);
+        let r=null,why='';
+        try{r=await readPrint(env,img)}catch(e){why='a IA não conseguiu ler o print'}
+        const k=nn(r&&r.knight),a=nn(r&&r.archer),m=nn(r&&r.mage),d=nn(r&&r.defense);
+        const ok=!!r&&(k||a||m||d);
+        const same=ok&&!!r.nick&&norm(r.nick)===norm(u.nick);
+        if(!why&&!ok)why='não achei as skills no print';
+        if(!why&&!same)why=r.nick?`o nick no print (${r.nick}) é diferente do seu`:'não achei o nick no print';
+        if(why){
+          await q(env,"DELETE FROM skill_requests WHERE user_id=? AND status='pendente'",u.id).run();
+          await q(env,'INSERT INTO skill_requests(user_id,k,a,m,d,img,ts) VALUES(?,?,?,?,?,?,?)',u.id,ok?k:u.k,ok?a:u.a,ok?m:u.m,ok?d:u.d,img,now()).run();
+          return J({status:'review',why});
+        }
+        const nk=Math.max(k,u.k),na=Math.max(a,u.a),nm=Math.max(m,u.m),nd=Math.max(d,u.d);
+        if(nk==u.k&&na==u.a&&nm==u.m&&nd==u.d)return J({status:'same'});
+        await q(env,'UPDATE users SET k=?,a=?,m=?,d=? WHERE id=?',nk,na,nm,nd,u.id).run();
+        const up=[];
+        if(nk>u.k)up.push(`Knight ${u.k} → ${nk}`);
+        if(na>u.a)up.push(`Archer ${u.a} → ${na}`);
+        if(nm>u.m)up.push(`Mage ${u.m} → ${nm}`);
+        if(nd>u.d)up.push(`Defesa ${u.d} → ${nd}`);
+        await log(env,'IA','SKILLS ATUALIZADAS (IA)',`${u.nick}: ${up.join(', ')}`);
+        await q(env,'INSERT INTO notes(t,b,ts) VALUES(?,?,?)','SKILLS ATUALIZADAS',`${u.nick} subiu: ${up.join(', ')}.`,now()).run();
+        await sysMsgImg(env,'global',`${u.nick} atualizou as skills (IA): ${up.join(', ')}.\nPrint enviado:`,img);
+        const mm={id:u.id,nick:u.nick,div:u.div,k:nk,a:na,m:nm,d:nd};
+        await promo(env,mm);
+        return J({status:'updated',div:mm.div,k:nk,a:na,m:nm,d:nd});
+      }
+      if(p==='/api/delete-app'&&req.method==='POST'){
+        if(!STAFF.includes(u.role))return J({error:'Sem acesso.'},403);
+        const t=await q(env,'SELECT * FROM users WHERE id=?',body.user_id).first();
+        if(!t)return J({error:'Jogador não encontrado.'},404);
+        await q(env,'DELETE FROM applications WHERE user_id=?',t.id).run();
+        await q(env,'DELETE FROM skill_requests WHERE user_id=?',t.id).run();
+        await q(env,'DELETE FROM messages WHERE room=?','ped:'+t.id).run();
+        await q(env,"DELETE FROM logs WHERE (action IN ('PEDIDO ACEITO','PEDIDO RECUSADO') AND substr(detail,1,?)=?) OR (action='CONTA CRIADA' AND who=?)",t.nick.length,t.nick,t.nick).run();
+        return J({ok:true});
+      }
+      if(p==='/api/delete-log'&&req.method==='POST'){
+        if(!MOD.includes(u.role))return J({error:'Sem permissão.'},403);
+        await q(env,'DELETE FROM logs WHERE id=?',body.id).run();
+        return J({ok:true});
+      }
+      if(p==='/api/clear-logs'&&req.method==='POST'){
+        if(!MOD.includes(u.role))return J({error:'Sem permissão.'},403);
+        await q(env,'DELETE FROM logs').run();
+        return J({ok:true});
+      }
+
       if(p==='/api/logs'){
         if(!STAFF.includes(u.role))return J({error:'Sem acesso.'},403);
         const r=await q(env,'SELECT * FROM logs ORDER BY id DESC LIMIT 300').all();
@@ -294,4 +394,3 @@ export default {
     }
   }
 };
-//atualizado
