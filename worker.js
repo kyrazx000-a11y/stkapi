@@ -193,7 +193,7 @@ export default {
         const room=new URL(req.url).searchParams.get('room')||'';
         if(room.startsWith('qk:'))await purgeQ(env);
         if(!canRoom(u,room))return J({error:'Sem acesso.'},403);
-        const r=await q(env,"SELECT m.id,m.room,m.user_id,COALESCE(u.nick,'SISTEMA') nick,COALESCE(u.role,'SISTEMA') role,m.body,m.img,m.reply_id,m.deleted,m.ts FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.room=? ORDER BY m.id DESC LIMIT 150",room).all();
+        const r=await q(env,"SELECT m.id,m.room,m.user_id,COALESCE(u.nick,'SISTEMA') nick,COALESCE(u.role,'SISTEMA') role,COALESCE(u.avatar,'') avatar,m.body,m.img,m.reply_id,m.deleted,m.ts FROM messages m LEFT JOIN users u ON u.id=m.user_id WHERE m.room=? ORDER BY m.id DESC LIMIT 150",room).all();
         return J(r.results.reverse());
       }
       if(p==='/api/messages'&&req.method==='POST'){
