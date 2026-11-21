@@ -6,7 +6,7 @@ const TEXT_MODEL='openai/gpt-oss-120b',VISION_MODEL='qwen/qwen3.8-27b';
 let T={ACADEMY:[350,350,300],OFC:[350,350,300]},LVT={OFC:350,ELITE:450},JOIN=[5,5,5],LVJ=0;
 const NEXT={ACADEMY:'OFC',OFC:'ELITE'};
 const HELLO='Olá! Eu sou o bot da STK.\nPara entrar na guilda, envie aqui no chat um print das suas skills (tela de status do Rucoy) mostrando o seu nick. Depois a equipe confere e responde por aqui.';
-const LANGS=['pt','es','en'],LROOMS=['es','en'];
+const LANGS=['pt','es','en'],LROOMS=['pt','es','en'];
 const HELLOS={es:'¡Hola! Soy el bot de STK.\nPara entrar al gremio, envía aquí en el chat una captura de tu pantalla de skills de Rucoy mostrando tu nick. Después el equipo la revisa y te responde por aquí.',en:'Hi! I am the STK bot.\nTo join the guild, send a screenshot of your Rucoy skills screen showing your nick here in the chat. Then the staff will check it and reply here.'};
 const days=n=>n<=5?1:n<20?2:Math.floor(n/10)+1;
 async function loadCfg(env){
@@ -37,7 +37,8 @@ function estText(m,rates){
   const d=Math.max(1,Math.ceil(n/rate));
   return head+`. No seu ritmo, cerca de **${d} dia${d>1?'s':''}**.`;
 }
-const LABEL={ofces:'STK OFC Espanha',ofcen:'STK OFC Inglês',global:'Chat global da equipe',anuncios:'Anúncios',adms:'Chat dos ADMs',recrutadores:'Chat dos Recrutadores',geral:'Chat geral',es:'Chat Español',en:'English chat',academy:'STK Academy',ofc:'STK OFC',elite:'STK Elite'};
+const DIVROOMS={academyes:['academy','es'],academyen:['academy','en'],ofces:['ofc','es'],ofcen:['ofc','en'],elitees:['elite','es'],eliteen:['elite','en']};
+const LABEL={pt:'Chat Brasileiro',academyes:'STK Academy Espanha',academyen:'STK Academy Inglês',elitees:'STK Elite Espanha',eliteen:'STK Elite Inglês',ofces:'STK OFC Espanha',ofcen:'STK OFC Inglês',global:'Chat global da equipe',anuncios:'Anúncios',adms:'Chat dos ADMs',recrutadores:'Chat dos Recrutadores',geral:'Chat geral',es:'Chat Español',en:'English chat',academy:'STK Academy',ofc:'STK OFC',elite:'STK Elite'};
 const CORS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'GET, POST, OPTIONS'};
 const J=(d,s=200)=>new Response(JSON.stringify(d),{status:s,headers:{...CORS,'Content-Type':'application/json'}});
 const rk=r=>RK.indexOf(r);
@@ -174,7 +175,7 @@ function canRoom(u,room){
   if(room==='global')return st;
   if(room==='anuncios'||room==='geral')return st||!!u.is_member;
   if(LROOMS.includes(room))return st||(!!u.is_member&&((u.lang||'pt')===room||prefsOf(u).extra.includes(room)));
-  if(room==='ofces'||room==='ofcen')return st||(!!u.is_member&&String(u.div).toLowerCase()==='ofc'&&(u.lang||'pt')===(room==='ofces'?'es':'en'));
+  if(DIVROOMS[room])return st||(!!u.is_member&&String(u.div).toLowerCase()===DIVROOMS[room][0]&&(u.lang||'pt')===DIVROOMS[room][1]);
   if(/^(dm|qk):\d+:\d+$/.test(room)){const p=room.split(':');return +p[1]===u.id||+p[2]===u.id}
   if(room==='adms')return rk(u.role)>=rk(LD);
   if(room==='recrutadores')return rk(u.role)>=rk('RECRUTADOR');
@@ -598,7 +599,7 @@ export default {
         const src=body.T||{};
         const ofc=(Array.isArray(src.OFC)?src.OFC:[]).slice(0,3).map(nv);
         const elite=(Array.isArray(src.ELITE)?src.ELITE:[]).slice(0,3).map(nv);
-        const join=(Array.isArray(src.JOIN)?src.JOIN:[]).slice(0,3).map(nv);
+        const join=(Array.isArray(body.JOIN)?body.JOIN:[]).slice(0,3).map(nv);
         if(ofc.length!==3||elite.length!==3||join.length!==3)return J({error:'Valores inválidos.'},400);
         const lvJoin=Math.min(9999,Math.max(0,Math.round(+(body.LVJ)||0)));
         const lvReq=Math.min(9999,Math.max(1,Math.round(+(body.LV)||350)));
