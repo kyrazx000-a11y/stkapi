@@ -38,7 +38,7 @@ function estText(m,rates){
   return head+`. No seu ritmo, cerca de **${d} dia${d>1?'s':''}**.`;
 }
 const DIVROOMS={academyes:['academy','es'],academyen:['academy','en'],ofces:['ofc','es'],ofcen:['ofc','en'],elitees:['elite','es'],eliteen:['elite','en']};
-const LABEL={pt:'Chat Brasileiro',academyes:'STK Academy Espanha',academyen:'STK Academy Inglês',elitees:'STK Elite Espanha',eliteen:'STK Elite Inglês',ofces:'STK OFC Espanha',ofcen:'STK OFC Inglês',global:'Chat global da equipe',anuncios:'Anúncios',adms:'Chat dos ADMs',recrutadores:'Chat dos Recrutadores',geral:'Chat geral',es:'Chat Español',en:'English chat',academy:'STK Academy',ofc:'STK OFC',elite:'STK Elite'};
+const LABEL={pt:'Chat Brasileiro',academyes:'STK Academy',academyen:'STK Academy',elitees:'STK Elite',eliteen:'STK Elite',ofces:'STK OFC',ofcen:'STK OFC',global:'Chat global da equipe',anuncios:'Anúncios',adms:'Chat dos ADMs',recrutadores:'Chat dos Recrutadores',geral:'Chat geral',es:'Chat Español',en:'English chat',academy:'STK Academy',ofc:'STK OFC',elite:'STK Elite'};
 const CORS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'GET, POST, OPTIONS'};
 const J=(d,s=200)=>new Response(JSON.stringify(d),{status:s,headers:{...CORS,'Content-Type':'application/json'}});
 const rk=r=>RK.indexOf(r);
@@ -721,16 +721,20 @@ export default {
           if(!vr.ok)return J({error:(vj.error&&vj.error.message)||'Erro na IA de imagem'},502);
           return J({text:((vj.choices&&vj.choices[0]&&vj.choices[0].message&&vj.choices[0].message.content)||'Não consegui analisar as imagens.').trim()});
         }
-        // busca na web (Tavily, plano gratuito) — resultados entram como contexto
-        let ctx='';
+        // busca na web (Tavily, plano gratuito): 3 consultas, até 50 fontes únicas
+        let ctx='',nFontes=0;
         if(env.TAVILY_KEY){
           try{
-            const sr=await fetch('https://api.tavily.com/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:env.TAVILY_KEY,query:'Rucoy Online '+question,max_results:4,search_depth:'basic'})});
-            const sj=await sr.json();
-            ctx=(sj.results||[]).map((x,i)=>`[${i+1}] ${x.title} (${x.url})\n${String(x.content||'').slice(0,600)}`).join('\n\n');
-          }catch(e){ctx=''}
+            const qs=['Rucoy Online '+question,'Rucoy Online guia '+question,'Rucoy '+question+' wiki'];
+            const res=await Promise.all(qs.map(qq=>fetch('https://api.tavily.com/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:env.TAVILY_KEY,query:qq,max_results:20,search_depth:'basic'})}).then(r=>r.json()).catch(()=>({results:[]}))));
+            const seen=new Set(),fontes=[];
+            for(const sj of res)for(const x of (sj.results||[])){if(!x.url||seen.has(x.url))continue;seen.add(x.url);fontes.push(x)}
+            const top=fontes.slice(0,50);
+            nFontes=top.length;
+            ctx=top.map((x,i)=>`[${i+1}] ${x.title} (${x.url})\n${String(x.content||'').slice(0,250)}`).join('\n\n');
+          }catch(e){ctx='';nFontes=0}
         }
-        const sys='Você é o assistente da guilda STK no jogo Rucoy Online. Responda em português do Brasil, de forma curta, SOMENTE sobre Rucoy Online. Se a pergunta não for sobre Rucoy, recuse com educação. Use os resultados de busca abaixo quando forem úteis e cite a fonte pelo número. Se não encontrar a informação, diga isso e não invente números.'+(ctx?'\n\nResultados da busca na web:\n'+ctx:'');
+        const sys='Você é o assistente da guilda STK no jogo Rucoy Online. Responda em português do Brasil, de forma curta, SOMENTE sobre Rucoy Online; se a pergunta não for sobre Rucoy, recuse com educação. Você SEMPRE deve dar uma resposta. Nunca diga que não encontrou fonte confiável. Recebeu até 50 fontes: conte quantas fontes apoiam cada resposta possível e responda com a resposta que aparece em mais fontes. Se duas respostas empatarem, diga que pode ser uma destas duas e explique as duas. Cite os números das fontes que sustentam a resposta, por exemplo [3][7]. Não invente números que não aparecem nas fontes.'+(ctx?'\n\nFontes encontradas na web ('+nFontes+'):\n'+ctx:'\n\nNenhuma fonte foi encontrada; responda com o que você sabe e avise que não está confirmado.')
         const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+env.GROQ_KEY},body:JSON.stringify({model:env.TEXT_MODEL||TEXT_MODEL,messages:[{role:'system',content:sys},...msgs],temperature:.5,max_tokens:1500})});
         const j=await r.json();
         if(!r.ok)return J({error:(j.error&&j.error.message)||'Erro na IA'},502);
