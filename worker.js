@@ -3,14 +3,14 @@ const LD='LÍDER DE RECRUTAMENTO';
 const STAFF=['DONO','VICE-DONO','ADM',LD,'RECRUTADOR'];
 const MOD=['DONO','VICE-DONO','ADM'];
 const TEXT_MODEL='openai/gpt-oss-120b',VISION_MODEL='qwen/qwen3.8-27b';
-let T={ACADEMY:[250,250,250],OFC:[350,350,300]},LVT={OFC:350};
+let T={ACADEMY:[350,350,300],OFC:[350,350,300]},LVT={OFC:350,ELITE:450},JOIN=[5,5,5],LVJ=0;
 const NEXT={ACADEMY:'OFC',OFC:'ELITE'};
 const HELLO='Olá! Eu sou o bot da STK.\nPara entrar na guilda, envie aqui no chat um print das suas skills (tela de status do Rucoy) mostrando o seu nick. Depois a equipe confere e responde por aqui.';
 const LANGS=['pt','es','en'],LROOMS=['es','en'];
 const HELLOS={es:'¡Hola! Soy el bot de STK.\nPara entrar al gremio, envía aquí en el chat una captura de tu pantalla de skills de Rucoy mostrando tu nick. Después el equipo la revisa y te responde por aquí.',en:'Hi! I am the STK bot.\nTo join the guild, send a screenshot of your Rucoy skills screen showing your nick here in the chat. Then the staff will check it and reply here.'};
 const days=n=>n<=5?1:n<20?2:Math.floor(n/10)+1;
 async function loadCfg(env){
-  try{const r=await q(env,"SELECT v FROM config WHERE k='cfg'").first();if(r){const c=JSON.parse(r.v);if(c.T)T=c.T;if(c.LVT)LVT=c.LVT}}catch(e){}
+  try{const r=await q(env,"SELECT v FROM config WHERE k='cfg'").first();if(r){const c=JSON.parse(r.v);if(c.T)T=c.T;if(c.LVT)LVT=c.LVT;if(c.JOIN)JOIN=c.JOIN;if(c.LVJ!=null)LVJ=c.LVJ}}catch(e){}
 }
 async function snap(env,id){
   const r=await q(env,'SELECT k,a,m,lv FROM users WHERE id=?',id).first();
@@ -27,7 +27,8 @@ async function ratesOf(env,id){
 function estText(m,rates){
   const t=T[m.div];if(!t)return '';
   const gaps=[['Knight',t[0]-m.k,'k'],['Archer',t[1]-m.a,'a'],['Mage',t[2]-m.m,'m']];
-  if(m.div==='ACADEMY')gaps.push(['LV',LVT.OFC-(m.lv||0),'lv']);
+  const lvT=m.div==='ACADEMY'?LVT.OFC:LVT.ELITE;
+  if(lvT)gaps.push(['LV',lvT-(m.lv||0),'lv']);
   const g=gaps.sort((a,b)=>a[1]-b[1])[0],n=Math.max(0,g[1]);
   const head=`Faltam **${n}** de **${g[0]}** para a **${NEXT[m.div]}**`;
   if(n===0)return head+'.';
@@ -190,7 +191,8 @@ async function promo(env,m){
   for(;;){
     const t=T[m.div];if(!t)break;
     let h=[['Knight',m.k,t[0]],['Archer',m.a,t[1]],['Mage',m.m,t[2]]].find(x=>x[1]>=x[2]);
-    if(!h&&m.div==='ACADEMY'&&(m.lv||0)>=LVT.OFC)h=['LV',m.lv||0,LVT.OFC];
+    const lvT=m.div==='ACADEMY'?LVT.OFC:LVT.ELITE;
+    if(!h&&lvT&&(m.lv||0)>=lvT)h=['LV',m.lv||0,lvT];
     if(!h)break;
     const to=NEXT[m.div],title=to=='OFC'?'NOVO STK OFC!':'NOVO STK ELITE!';
     const body=to=='OFC'
@@ -433,6 +435,7 @@ export default {
         const ok=!!r&&[r.knight,r.archer,r.mage,r.defense].some(v=>+v>0);
         const same=ok;
         if(!why&&!ok)why='não achei as skills no print';
+        if(!why&&!(k>=JOIN[0]||a>=JOIN[1]||m>=JOIN[2]||lv>=LVJ))why=`abaixo do mínimo da STK Academy (skill ${JOIN[0]} ou LV ${LVJ})`;
         if(!why&&!same)why=r.nick?`o nick no print (${r.nick}) é diferente do cadastro`:'não achei o nick no print';
         if(why){
           const sk=ok?[k,a,m,d]:[m5(body.k),m5(body.a),m5(body.m),m5(body.d)];
@@ -588,17 +591,21 @@ export default {
         await q(env,'INSERT OR REPLACE INTO push_subs(endpoint,user_id,p256dh,auth,ts) VALUES(?,?,?,?,?)',s.endpoint,u.id,s.keys.p256dh,s.keys.auth,now()).run();
         return J({ok:true});
       }
-      if(p==='/api/req'&&req.method==='GET')return J({T,LVT});
+      if(p==='/api/req'&&req.method==='GET')return J({T,LVT,JOIN,LVJ});
       if(p==='/api/req'&&req.method==='POST'){
         if(!MOD.includes(u.role))return J({error:'Sem acesso.'},403);
         const nv=x=>Math.min(5000,Math.max(1,Math.round(+x||0)));
         const src=body.T||{};
         const ofc=(Array.isArray(src.OFC)?src.OFC:[]).slice(0,3).map(nv);
-        if(ofc.length!==3)return J({error:'Valores inválidos.'},400);
+        const elite=(Array.isArray(src.ELITE)?src.ELITE:[]).slice(0,3).map(nv);
+        const join=(Array.isArray(src.JOIN)?src.JOIN:[]).slice(0,3).map(nv);
+        if(ofc.length!==3||elite.length!==3||join.length!==3)return J({error:'Valores inválidos.'},400);
+        const lvJoin=Math.min(9999,Math.max(0,Math.round(+(body.LVJ)||0)));
         const lvReq=Math.min(9999,Math.max(1,Math.round(+(body.LV)||350)));
-        await q(env,"INSERT OR REPLACE INTO config(k,v) VALUES('cfg',?)",JSON.stringify({T:{ACADEMY:[250,250,250],OFC:ofc},LVT:{OFC:lvReq}})).run();
+        const lvElite=Math.min(9999,Math.max(1,Math.round(+(body.LVE)||450)));
+        await q(env,"INSERT OR REPLACE INTO config(k,v) VALUES('cfg',?)",JSON.stringify({T:{ACADEMY:ofc,OFC:elite},LVT:{OFC:lvReq,ELITE:lvElite},JOIN:join,LVJ:lvJoin})).run();
         await loadCfg(env);
-        const low=(await q(env,"SELECT id,nick FROM users WHERE is_member=1 AND div='OFC' AND NOT (k>=? OR a>=? OR m>=? OR lv>=?)",T.OFC[0],T.OFC[1],T.OFC[2],LVT.OFC).all()).results;
+        const low=(await q(env,"SELECT id,nick FROM users WHERE is_member=1 AND div='OFC' AND NOT (k>=? OR a>=? OR m>=? OR lv>=?)",T.ACADEMY[0],T.ACADEMY[1],T.ACADEMY[2],LVT.OFC).all()).results;
         for(const x of low){
           await q(env,"UPDATE users SET div='ACADEMY' WHERE id=?",x.id).run();
           await q(env,"INSERT INTO notifs(user_id,kind,text,room,from_nick,img,ts,read) VALUES(?,'staff',?,'','BOT',NULL,?,0)",x.id,'Os requisitos da STK OFC mudaram e você voltou para a STK Academy.',now()).run();
