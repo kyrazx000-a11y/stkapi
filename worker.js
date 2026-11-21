@@ -3,18 +3,40 @@ const LD='LÍDER DE RECRUTAMENTO';
 const STAFF=['DONO','VICE-DONO','ADM',LD,'RECRUTADOR'];
 const MOD=['DONO','VICE-DONO','ADM'];
 const TEXT_MODEL='openai/gpt-oss-120b',VISION_MODEL='qwen/qwen3.8-27b';
-const T={ACADEMY:[250,250,250],OFC:[350,350,300]};
+let T={ACADEMY:[250,250,250],OFC:[350,350,300]},LVT={OFC:350};
 const NEXT={ACADEMY:'OFC',OFC:'ELITE'};
 const HELLO='Olá! Eu sou o bot da STK.\nPara entrar na guilda, envie aqui no chat um print das suas skills (tela de status do Rucoy) mostrando o seu nick. Depois a equipe confere e responde por aqui.';
 const LANGS=['pt','es','en'],LROOMS=['es','en'];
 const HELLOS={es:'¡Hola! Soy el bot de STK.\nPara entrar al gremio, envía aquí en el chat una captura de tu pantalla de skills de Rucoy mostrando tu nick. Después el equipo la revisa y te responde por aquí.',en:'Hi! I am the STK bot.\nTo join the guild, send a screenshot of your Rucoy skills screen showing your nick here in the chat. Then the staff will check it and reply here.'};
 const days=n=>n<=5?1:n<20?2:Math.floor(n/10)+1;
-function estText(m){
-  const t=T[m.div];if(!t)return '';
-  const r=[['Knight',t[0]-m.k],['Archer',t[1]-m.a],['Mage',t[2]-m.m]].sort((a,b)=>a[1]-b[1])[0],n=Math.max(0,r[1]),d=days(n);
-  return `Faltam ${n} de ${r[0]} para a ${NEXT[m.div]} (cerca de ${d} dia${d>1?'s':''}).`;
+async function loadCfg(env){
+  try{const r=await q(env,"SELECT v FROM config WHERE k='cfg'").first();if(r){const c=JSON.parse(r.v);if(c.T)T=c.T;if(c.LVT)LVT=c.LVT}}catch(e){}
 }
-const LABEL={global:'Chat global da equipe',anuncios:'Anúncios',adms:'Chat dos ADMs',recrutadores:'Chat dos Recrutadores',geral:'Chat geral',es:'Chat Español',en:'English chat',academy:'STK Academy',ofc:'STK OFC',elite:'STK Elite'};
+async function snap(env,id){
+  const r=await q(env,'SELECT k,a,m,lv FROM users WHERE id=?',id).first();
+  if(r)await q(env,'INSERT INTO skill_hist(user_id,ts,k,a,m,lv) VALUES(?,?,?,?,?,?)',id,now(),r.k,r.a,r.m,r.lv||0).run();
+}
+async function ratesOf(env,id){
+  const rows=(await q(env,'SELECT ts,k,a,m,lv FROM skill_hist WHERE user_id=? AND ts>=? ORDER BY ts',id,now()-30*86400000).all()).results;
+  const out={};
+  if(rows.length<2)return out;
+  const f=rows[0],l=rows[rows.length-1],days=Math.max(1,(l.ts-f.ts)/86400000);
+  for(const x of ['k','a','m','lv']){const g=l[x]-f[x];if(g>0)out[x]=g/days}
+  return out;
+}
+function estText(m,rates){
+  const t=T[m.div];if(!t)return '';
+  const gaps=[['Knight',t[0]-m.k,'k'],['Archer',t[1]-m.a,'a'],['Mage',t[2]-m.m,'m']];
+  if(m.div==='ACADEMY')gaps.push(['LV',LVT.OFC-(m.lv||0),'lv']);
+  const g=gaps.sort((a,b)=>a[1]-b[1])[0],n=Math.max(0,g[1]);
+  const head=`Faltam **${n}** de **${g[0]}** para a **${NEXT[m.div]}**`;
+  if(n===0)return head+'.';
+  const rate=rates&&rates[g[2]];
+  if(!rate)return head+'. Ainda não tenho histórico suficiente para estimar os dias.';
+  const d=Math.max(1,Math.ceil(n/rate));
+  return head+`. No seu ritmo, cerca de **${d} dia${d>1?'s':''}**.`;
+}
+const LABEL={ofces:'STK OFC Espanha',ofcen:'STK OFC Inglês',global:'Chat global da equipe',anuncios:'Anúncios',adms:'Chat dos ADMs',recrutadores:'Chat dos Recrutadores',geral:'Chat geral',es:'Chat Español',en:'English chat',academy:'STK Academy',ofc:'STK OFC',elite:'STK Elite'};
 const CORS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'GET, POST, OPTIONS'};
 const J=(d,s=200)=>new Response(JSON.stringify(d),{status:s,headers:{...CORS,'Content-Type':'application/json'}});
 const rk=r=>RK.indexOf(r);
@@ -23,7 +45,7 @@ const rnd=(n=16)=>hex(crypto.getRandomValues(new Uint8Array(n)));
 const now=()=>Date.now();
 const q=(env,sql,...b)=>env.DB.prepare(sql).bind(...b);
 const strip=s=>String(s||'').replace(/<think>[\s\S]*?<\/think>/g,'').trim();
-const READ='Esta é uma captura de tela do Rucoy Online. Extraia o nick do personagem e os níveis de skill: Melee = knight, Distance = archer, Magic = mage, Defense = defense. Responda só JSON: {"nick":string|null,"knight":number|null,"archer":number|null,"mage":number|null,"defense":number|null}. Use null para o que não estiver visível.';
+const READ='Esta é uma captura de tela do Rucoy Online. Extraia o nick do personagem e os níveis de skill: Melee = knight, Distance = archer, Magic = mage, Defense = defense. Procure também o LV (nível) do personagem. Responda só JSON: {"nick":string|null,"lv":number|null,"knight":number|null,"archer":number|null,"mage":number|null,"defense":number|null}. Use null para o que não estiver visível.';
 const nn=v=>Math.min(2000,Math.max(5,Math.round(+v||0)));
 const m5=v=>nn(v);
 const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
@@ -62,8 +84,50 @@ async function sysMsg(env,room,body){
   if(l&&l.body===body&&now()-l.ts<60000)return;
   await q(env,'INSERT INTO messages(room,user_id,body,img,reply_id,ts) VALUES(?,0,?,NULL,NULL,?)',room,body,now()).run();
 }
+const b64uEnc=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const b64uDec=s=>{s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0))};
+const catB=(...a)=>{const o=new Uint8Array(a.reduce((x,y)=>x+y.length,0));let i=0;for(const y of a){o.set(y,i);i+=y.length}return o};
+async function hkdf(salt,ikm,info,len){
+  const k=await crypto.subtle.importKey('raw',ikm,'HKDF',false,['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:'HKDF',hash:'SHA-256',salt,info},k,len*8));
+}
+async function vapidHeader(env,aud){
+  const enc=new TextEncoder();
+  const h=b64uEnc(enc.encode(JSON.stringify({typ:'JWT',alg:'ES256'})));
+  const p=b64uEnc(enc.encode(JSON.stringify({aud,exp:Math.floor(Date.now()/1000)+12*3600,sub:env.VAPID_SUBJECT||'mailto:admin@example.com'})));
+  const key=await crypto.subtle.importKey('jwk',JSON.parse(env.VAPID_PRIVATE_JWK),{name:'ECDSA',namedCurve:'P-256'},false,['sign']);
+  const sig=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},key,enc.encode(h+'.'+p));
+  return `vapid t=${h}.${p}.${b64uEnc(sig)}, k=${env.VAPID_PUBLIC}`;
+}
+async function encPush(sub,text){
+  const enc=new TextEncoder();
+  const uaPub=b64uDec(sub.keys.p256dh),auth=b64uDec(sub.keys.auth);
+  const ua=await crypto.subtle.importKey('raw',uaPub,{name:'ECDH',namedCurve:'P-256'},false,[]);
+  const eph=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+  const asPub=new Uint8Array(await crypto.subtle.exportKey('raw',eph.publicKey));
+  const secret=new Uint8Array(await crypto.subtle.deriveBits({name:'ECDH',public:ua},eph.privateKey,256));
+  const ikm=await hkdf(auth,secret,catB(enc.encode('WebPush: info\0'),uaPub,asPub),32);
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const cek=await hkdf(salt,ikm,enc.encode('Content-Encoding: aes128gcm\0'),16);
+  const nonce=await hkdf(salt,ikm,enc.encode('Content-Encoding: nonce\0'),12);
+  const key=await crypto.subtle.importKey('raw',cek,'AES-GCM',false,['encrypt']);
+  const ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce},key,catB(enc.encode(text),new Uint8Array([2]))));
+  return catB(salt,new Uint8Array([0,0,16,0,asPub.length]),asPub,ct);
+}
+async function pushTo(env,uid,payload){
+  if(!env.VAPID_PUBLIC||!env.VAPID_PRIVATE_JWK)return;
+  const subs=(await q(env,'SELECT endpoint,p256dh,auth FROM push_subs WHERE user_id=?',uid).all()).results;
+  for(const s of subs){
+    try{
+      const body=await encPush({keys:{p256dh:s.p256dh,auth:s.auth}},JSON.stringify(payload));
+      const r=await fetch(s.endpoint,{method:'POST',headers:{TTL:'86400',Urgency:'normal','Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream',Authorization:await vapidHeader(env,new URL(s.endpoint).origin)},body});
+      if(r.status===404||r.status===410)await q(env,'DELETE FROM push_subs WHERE endpoint=?',s.endpoint).run();
+    }catch(e){}
+  }
+}
 async function staffNotif(env,text){
   const us=(await q(env,'SELECT id,role FROM users').all()).results.filter(x=>STAFF.includes(x.role));
+  for(const x of us)await pushTo(env,x.id,{title:'Revisão de skills',body:text,url:'/'});
   for(const x of us)await q(env,"INSERT INTO notifs(user_id,kind,text,room,from_nick,img,ts,read) VALUES(?,'revisao',?,'','IA',NULL,?,0)",x.id,text,now()).run();
 }
 async function notifyMsg(env,u,room,text,replyId){
@@ -73,11 +137,13 @@ async function notifyMsg(env,u,room,text,replyId){
   if(tags.includes('todos'))for(const x of us)if(x.id!==u.id&&canRoom(x,room))t.set(x.id,'todos');
   for(const x of us)if(x.id!==u.id&&tags.includes(x.nick.toLowerCase())&&canRoom(x,room))t.set(x.id,'mencao');
   if(replyId){const o=await q(env,'SELECT user_id FROM messages WHERE id=?',replyId).first();if(o&&o.user_id&&o.user_id!==u.id&&!t.has(o.user_id))t.set(o.user_id,'resposta')}
+  const TT={mencao:'Você foi mencionado',todos:'@todos',resposta:'Nova resposta'};
+  for(const [id,kind] of t)await pushTo(env,id,{title:TT[kind]||'STK',body:`${u.nick}: ${text}`.slice(0,140),url:'/'});
   for(const [id,kind] of t)await q(env,'INSERT INTO notifs(user_id,kind,text,room,from_nick,img,ts,read) VALUES(?,?,?,?,?,NULL,?,0)',id,kind,text.slice(0,140),room,u.nick,now()).run();
 }
 const purgeQ=env=>q(env,"DELETE FROM messages WHERE room LIKE 'qk:%' AND ts<?",now()-3600000).run();
 async function welcome(env,m){
-  const D=m.div,es=estText(m);
+  const D=m.div,es=estText(m,await ratesOf(env,m.id));
   await sysMsg(env,D.toLowerCase(),`Seja bem-vindo à ${D}, ${m.nick}!${es?'\n'+es:''}`);
   await q(env,'INSERT INTO notes(t,b,ts) VALUES(?,?,?)','NOVO MEMBRO',`${m.nick} entrou na STK e foi para a ${D}. Bem-vindo!`,now()).run();
 }
@@ -107,6 +173,7 @@ function canRoom(u,room){
   if(room==='global')return st;
   if(room==='anuncios'||room==='geral')return st||!!u.is_member;
   if(LROOMS.includes(room))return st||(!!u.is_member&&((u.lang||'pt')===room||prefsOf(u).extra.includes(room)));
+  if(room==='ofces'||room==='ofcen')return st||(!!u.is_member&&String(u.div).toLowerCase()==='ofc'&&(u.lang||'pt')===(room==='ofces'?'es':'en'));
   if(/^(dm|qk):\d+:\d+$/.test(room)){const p=room.split(':');return +p[1]===u.id||+p[2]===u.id}
   if(room==='adms')return rk(u.role)>=rk(LD);
   if(room==='recrutadores')return rk(u.role)>=rk('RECRUTADOR');
@@ -122,7 +189,8 @@ const meOut=async(env,u)=>({id:u.id,nick:u.nick,role:u.role,div:u.div,is_member:
 async function promo(env,m){
   for(;;){
     const t=T[m.div];if(!t)break;
-    const h=[['Knight',m.k,t[0]],['Archer',m.a,t[1]],['Mage',m.m,t[2]]].find(x=>x[1]>=x[2]);
+    let h=[['Knight',m.k,t[0]],['Archer',m.a,t[1]],['Mage',m.m,t[2]]].find(x=>x[1]>=x[2]);
+    if(!h&&m.div==='ACADEMY'&&(m.lv||0)>=LVT.OFC)h=['LV',m.lv||0,LVT.OFC];
     if(!h)break;
     const to=NEXT[m.div],title=to=='OFC'?'NOVO STK OFC!':'NOVO STK ELITE!';
     const body=to=='OFC'
@@ -131,7 +199,7 @@ async function promo(env,m){
     const ts=now();
     await q(env,'INSERT INTO promotions(user_id,from_div,to_div,c,s,ts) VALUES(?,?,?,?,?,?)',m.id,m.div,to,h[0],h[1],ts).run();
     await q(env,'INSERT INTO notes(t,b,ts) VALUES(?,?,?)',title,body,ts).run();
-    await sysMsg(env,to.toLowerCase(),title+'\n'+body);
+    await sysMsg(env,to.toLowerCase(),'# '+title+'\n'+body);
     await q(env,'UPDATE users SET div=? WHERE id=?',to,m.id).run();
     await log(env,'SISTEMA','PROMOÇÃO',`${m.nick}: ${m.div} → ${to} (${h[0]} ${h[1]})`);
     m.div=to;
@@ -141,7 +209,7 @@ async function promo(env,m){
 let READY=0;
 async function ensure(env){
   if(READY)return;
-  const S=["ALTER TABLE users ADD COLUMN lang TEXT DEFAULT 'pt'","ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''","ALTER TABLE users ADD COLUMN prefs TEXT DEFAULT '{}'","ALTER TABLE users ADD COLUMN online INTEGER DEFAULT 0","ALTER TABLE users ADD COLUMN last_seen INTEGER DEFAULT 0","ALTER TABLE messages ADD COLUMN cid TEXT","CREATE UNIQUE INDEX IF NOT EXISTS ux_msg_cid ON messages(cid)","CREATE TABLE IF NOT EXISTS friends(a INTEGER,b INTEGER,status TEXT,ts INTEGER,PRIMARY KEY(a,b))","CREATE TABLE IF NOT EXISTS room_info(room TEXT PRIMARY KEY,img TEXT,descr TEXT,by_nick TEXT,ts INTEGER)","ALTER TABLE users ADD COLUMN form TEXT DEFAULT ''","ALTER TABLE users ADD COLUMN form_done INTEGER DEFAULT 0","ALTER TABLE users ADD COLUMN rules_ok INTEGER DEFAULT 0","ALTER TABLE users ADD COLUMN avatar TEXT DEFAULT ''","CREATE TABLE IF NOT EXISTS notifs(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER,kind TEXT,text TEXT,room TEXT,from_nick TEXT,img TEXT,ts INTEGER,read INTEGER DEFAULT 0)"];
+  const S=["ALTER TABLE users ADD COLUMN lang TEXT DEFAULT 'pt'","ALTER TABLE users ADD COLUMN bio TEXT DEFAULT ''","ALTER TABLE users ADD COLUMN prefs TEXT DEFAULT '{}'","ALTER TABLE users ADD COLUMN online INTEGER DEFAULT 0","ALTER TABLE users ADD COLUMN last_seen INTEGER DEFAULT 0","ALTER TABLE messages ADD COLUMN cid TEXT","CREATE UNIQUE INDEX IF NOT EXISTS ux_msg_cid ON messages(cid)","CREATE TABLE IF NOT EXISTS friends(a INTEGER,b INTEGER,status TEXT,ts INTEGER,PRIMARY KEY(a,b))","CREATE TABLE IF NOT EXISTS room_info(room TEXT PRIMARY KEY,img TEXT,descr TEXT,by_nick TEXT,ts INTEGER)","ALTER TABLE users ADD COLUMN form TEXT DEFAULT ''","ALTER TABLE users ADD COLUMN form_done INTEGER DEFAULT 0","ALTER TABLE users ADD COLUMN rules_ok INTEGER DEFAULT 0","ALTER TABLE users ADD COLUMN avatar TEXT DEFAULT ''","CREATE TABLE IF NOT EXISTS config(k TEXT PRIMARY KEY,v TEXT)","ALTER TABLE users ADD COLUMN lv INTEGER DEFAULT 0","CREATE TABLE IF NOT EXISTS skill_hist(user_id INTEGER,ts INTEGER,k INTEGER,a INTEGER,m INTEGER,lv INTEGER)","CREATE TABLE IF NOT EXISTS ai_usage(user_id INTEGER,day TEXT,n INTEGER,PRIMARY KEY(user_id,day))","CREATE TABLE IF NOT EXISTS push_subs(endpoint TEXT PRIMARY KEY,user_id INTEGER,p256dh TEXT,auth TEXT,ts INTEGER)","CREATE TABLE IF NOT EXISTS notifs(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id INTEGER,kind TEXT,text TEXT,room TEXT,from_nick TEXT,img TEXT,ts INTEGER,read INTEGER DEFAULT 0)"];
   for(const s of S){try{await env.DB.prepare(s).run()}catch(e){}}
   READY=1;
 }
@@ -149,6 +217,7 @@ export default {
   async fetch(req,env){
     if(req.method==='OPTIONS')return new Response(null,{headers:CORS});
     await ensure(env);
+    await loadCfg(env);
     const p=new URL(req.url).pathname;
     const body=req.method==='POST'?await req.json().catch(()=>({})):{};
     const u=await getMe(req,env);
@@ -176,11 +245,11 @@ export default {
       if(p==='/api/me')return J(await meOut(env,u));
 
       if(p==='/api/users'){
-        const r=await q(env,'SELECT id,nick,role,div,is_member,k,a,m,d,lang,bio,last_seen,online,avatar FROM users ORDER BY id').all(),nt=now();
-        return J(r.results.map(x=>({id:x.id,nick:x.nick,role:x.role,div:x.div,is_member:x.is_member,k:x.k,a:x.a,m:x.m,d:x.d,lang:x.lang||'pt',bio:x.bio||'',avatar:x.avatar||'',seen:x.last_seen||0,on:x.online==1&&nt-(x.last_seen||0)<90000,off:Math.floor((nt-(x.last_seen||0))/60000)})));
+        const r=await q(env,'SELECT id,nick,role,div,is_member,k,a,m,d,lv,lang,bio,last_seen,online,avatar FROM users ORDER BY id').all(),nt=now();
+        return J(r.results.map(x=>({id:x.id,nick:x.nick,role:x.role,div:x.div,is_member:x.is_member,k:x.k,a:x.a,m:x.m,d:x.d,lv:x.lv||0,lang:x.lang||'pt',bio:x.bio||'',avatar:x.avatar||'',seen:x.last_seen||0,on:x.online==1&&nt-(x.last_seen||0)<90000,off:Math.floor((nt-(x.last_seen||0))/60000)})));
       }
       if(p==='/api/members'){
-        const mm=await q(env,'SELECT id,nick,role,div,k,a,m,d,joined FROM users WHERE is_member=1 ORDER BY id').all();
+        const mm=await q(env,'SELECT id,nick,role,div,k,a,m,d,lv,joined FROM users WHERE is_member=1 ORDER BY id').all();
         const pr=await q(env,'SELECT * FROM promotions ORDER BY id').all();
         return J(mm.results.map(x=>({...x,hist:pr.results.filter(h=>h.user_id==x.id).map(h=>({from:h.from_div,to:h.to_div,c:h.c,s:h.s,ts:h.ts}))})));
       }
@@ -360,7 +429,7 @@ export default {
         if(cool(u.id))return J({error:'Espere alguns segundos e tente de novo.'},429);
         let r=null,why='';
         try{r=await readPrint(env,img)}catch(e){why='a IA não conseguiu ler o print'}
-        const k=nn(r&&r.knight),a=nn(r&&r.archer),m=nn(r&&r.mage),d=nn(r&&r.defense);
+        const k=nn(r&&r.knight),a=nn(r&&r.archer),m=nn(r&&r.mage),d=nn(r&&r.defense),lv=Math.max(0,Math.min(9999,Math.round(+(r&&r.lv)||0)));
         const ok=!!r&&[r.knight,r.archer,r.mage,r.defense].some(v=>+v>0);
         const same=ok;
         if(!why&&!ok)why='não achei as skills no print';
@@ -375,12 +444,16 @@ export default {
         }
         await q(env,'UPDATE users SET is_member=1,div=?,k=?,a=?,m=?,d=?,joined=? WHERE id=?','ACADEMY',k,a,m,d,now(),u.id).run();
         await q(env,"UPDATE applications SET status='aprovado',img=NULL WHERE user_id=? AND status='pendente'",u.id).run();
-        const mm={id:u.id,nick:u.nick,div:'ACADEMY',k,a,m,d};
+        await q(env,'UPDATE users SET lv=? WHERE id=?',lv,u.id).run();
+        await snap(env,u.id);
+        const mm={id:u.id,nick:u.nick,div:'ACADEMY',k,a,m,d,lv};
         await promo(env,mm);
         const D=mm.div;
         await log(env,'IA','PEDIDO ACEITO',`${u.nick} (aceito pela IA)`);
         await sysMsg(env,'ped:'+u.id,`Bem-vindo à STK, ${u.nick}! A IA conferiu o seu print e você entrou na ${D}.`);
-        await sysMsg(env,D.toLowerCase(),`Seja bem-vindo à ${D}, ${u.nick}!${estText(mm)?'\n'+estText(mm):''}`);
+        const wel=estText(mm,await ratesOf(env,u.id));
+        await sysMsg(env,D.toLowerCase(),`# Bem-vindo à ${D}, ${u.nick}!`+(wel?'\n'+wel:''));
+        if(wel)await q(env,"INSERT INTO notifs(user_id,kind,text,room,from_nick,img,ts,read) VALUES(?,'staff',?,'','BOT',NULL,?,0)",u.id,'Bem-vindo à STK! '+wel,now()).run();
         await sysMsgImg(env,'global',`${u.nick} entrou na guilda (aceito pela IA).\nSkills no print: Knight ${k}, Archer ${a}, Mage ${m}, Defesa ${d}.\nDivisão: ${D}.\nPrint enviado por ele:`,img);
         await q(env,'INSERT INTO notes(t,b,ts) VALUES(?,?,?)','NOVO MEMBRO',`${u.nick} entrou na STK pela IA com Knight ${k}, Archer ${a} e Mage ${m}, e foi para a ${D}. Bem-vindo!`,now()).run();
         return J({status:'joined',div:D,k,a,m,d});
@@ -404,8 +477,10 @@ export default {
           return J({status:'review',why});
         }
         const nk=Math.max(k,u.k),na=Math.max(a,u.a),nm=Math.max(m,u.m),nd=Math.max(d,u.d);
-        if(nk==u.k&&na==u.a&&nm==u.m&&nd==u.d)return J({status:'same'});
-        await q(env,'UPDATE users SET k=?,a=?,m=?,d=? WHERE id=?',nk,na,nm,nd,u.id).run();
+        const nlv=Math.max(Math.max(0,Math.min(9999,Math.round(+(r&&r.lv)||0))),u.lv||0);
+        if(nk==u.k&&na==u.a&&nm==u.m&&nd==u.d&&nlv==(u.lv||0))return J({status:'same'});
+        await q(env,'UPDATE users SET k=?,a=?,m=?,d=?,lv=? WHERE id=?',nk,na,nm,nd,nlv,u.id).run();
+        await snap(env,u.id);
         const up=[];
         if(nk>u.k)up.push(`Knight ${u.k} → ${nk}`);
         if(na>u.a)up.push(`Archer ${u.a} → ${na}`);
@@ -502,8 +577,36 @@ export default {
         const t=await q(env,'SELECT id FROM users WHERE id=?',body.user_id).first();
         const text=String(body.text||'').trim().slice(0,300);
         if(!t||!text)return J({error:'Dados inválidos.'},400);
+        await pushTo(env,t.id,{title:'Mensagem da equipe',body:text,url:'/'});
         await q(env,"INSERT INTO notifs(user_id,kind,text,room,from_nick,img,ts,read) VALUES(?,'staff',?,'',?,NULL,?,0)",t.id,text,u.nick,now()).run();
         return J({ok:true});
+      }
+      if(p==='/api/push-key'&&req.method==='GET')return J({key:env.VAPID_PUBLIC||''});
+      if(p==='/api/push-sub'&&req.method==='POST'){
+        const s=body.sub||{};
+        if(!s.endpoint||!s.keys||!s.keys.p256dh||!s.keys.auth)return J({error:'Assinatura inválida.'},400);
+        await q(env,'INSERT OR REPLACE INTO push_subs(endpoint,user_id,p256dh,auth,ts) VALUES(?,?,?,?,?)',s.endpoint,u.id,s.keys.p256dh,s.keys.auth,now()).run();
+        return J({ok:true});
+      }
+      if(p==='/api/req'&&req.method==='GET')return J({T,LVT});
+      if(p==='/api/req'&&req.method==='POST'){
+        if(!MOD.includes(u.role))return J({error:'Sem acesso.'},403);
+        const nv=x=>Math.min(5000,Math.max(1,Math.round(+x||0)));
+        const src=body.T||{};
+        const ofc=(Array.isArray(src.OFC)?src.OFC:[]).slice(0,3).map(nv);
+        if(ofc.length!==3)return J({error:'Valores inválidos.'},400);
+        const lvReq=Math.min(9999,Math.max(1,Math.round(+(body.LV)||350)));
+        await q(env,"INSERT OR REPLACE INTO config(k,v) VALUES('cfg',?)",JSON.stringify({T:{ACADEMY:[250,250,250],OFC:ofc},LVT:{OFC:lvReq}})).run();
+        await loadCfg(env);
+        const low=(await q(env,"SELECT id,nick FROM users WHERE is_member=1 AND div='OFC' AND NOT (k>=? OR a>=? OR m>=? OR lv>=?)",T.OFC[0],T.OFC[1],T.OFC[2],LVT.OFC).all()).results;
+        for(const x of low){
+          await q(env,"UPDATE users SET div='ACADEMY' WHERE id=?",x.id).run();
+          await q(env,"INSERT INTO notifs(user_id,kind,text,room,from_nick,img,ts,read) VALUES(?,'staff',?,'','BOT',NULL,?,0)",x.id,'Os requisitos da STK OFC mudaram e você voltou para a STK Academy.',now()).run();
+          await sysMsg(env,'ofc',`${x.nick} não atingiu o novo mínimo da STK OFC e foi para a STK Academy.`);
+          await sysMsg(env,'academy',`${x.nick} voltou para a STK Academy.`);
+          await log(env,u.nick,'REBAIXADO',`${x.nick} (novo mínimo OFC)`);
+        }
+        return J({ok:true,demoted:low.length});
       }
       if(p==='/api/convos'&&req.method==='GET'){
         await purgeQ(env);
@@ -593,12 +696,38 @@ export default {
       }
 
       if(p==='/api/ai'&&req.method==='POST'){
-        const sys='Você é o assistente da guilda STK no jogo Rucoy Online. Responda em português do Brasil, de forma curta, SOMENTE sobre Rucoy Online. Se a pergunta não for sobre Rucoy, recuse com educação. Se não tiver certeza, diga e não invente números.';
-        const msgs=(body.messages||[]).slice(-12).map(x=>({role:x.role,content:String(x.content).slice(0,500)}));
-        const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+env.GROQ_KEY},body:JSON.stringify({model:env.TEXT_MODEL||TEXT_MODEL,messages:[{role:'system',content:sys},...msgs],temperature:.5,max_tokens:2000})});
+        if(!env.GROQ_KEY)return J({error:'IA sem chave configurada.'},503);
+        const day=new Date().toISOString().slice(0,10),LIMIT=30;
+        const used=await q(env,'SELECT n FROM ai_usage WHERE user_id=? AND day=?',u.id,day).first();
+        if(used&&used.n>=LIMIT)return J({error:'Você atingiu o limite de perguntas de hoje.'},429);
+        await q(env,'INSERT INTO ai_usage(user_id,day,n) VALUES(?,?,1) ON CONFLICT(user_id,day) DO UPDATE SET n=n+1',u.id,day).run();
+        let msgs=(body.messages||[]).slice(-12).map(x=>({role:x.role==='assistant'?'assistant':'user',content:String(x.content).slice(0,500)}));
+        while(msgs.length&&msgs[0].role!=='user')msgs.shift();
+        if(!msgs.length)return J({error:'Pergunta vazia.'},400);
+        const question=msgs[msgs.length-1].content;
+        const imgs=(body.imgs||[]).filter(x=>typeof x==='string'&&x.startsWith('data:image/')).slice(0,10);
+        if(imgs.length){
+          const vs='Você é o assistente da guilda STK no jogo Rucoy Online. Responda em português do Brasil, de forma curta. Analise as imagens enviadas (prints do jogo ou da tela de status) e responda a pergunta do membro com base no que aparece nelas. Se a imagem não mostrar a informação, diga isso e não invente números.';
+          const vr=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+env.GROQ_KEY},body:JSON.stringify({model:env.VISION_MODEL||VISION_MODEL,temperature:0.3,max_tokens:1500,messages:[{role:'user',content:[{type:'text',text:vs+'\n\nPergunta: '+question},...imgs.map(x=>({type:'image_url',image_url:{url:x}}))]}]})});
+          const vj=await vr.json();
+          if(!vr.ok)return J({error:(vj.error&&vj.error.message)||'Erro na IA de imagem'},502);
+          return J({text:((vj.choices&&vj.choices[0]&&vj.choices[0].message&&vj.choices[0].message.content)||'Não consegui analisar as imagens.').trim()});
+        }
+        // busca na web (Tavily, plano gratuito) — resultados entram como contexto
+        let ctx='';
+        if(env.TAVILY_KEY){
+          try{
+            const sr=await fetch('https://api.tavily.com/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:env.TAVILY_KEY,query:'Rucoy Online '+question,max_results:4,search_depth:'basic'})});
+            const sj=await sr.json();
+            ctx=(sj.results||[]).map((x,i)=>`[${i+1}] ${x.title} (${x.url})\n${String(x.content||'').slice(0,600)}`).join('\n\n');
+          }catch(e){ctx=''}
+        }
+        const sys='Você é o assistente da guilda STK no jogo Rucoy Online. Responda em português do Brasil, de forma curta, SOMENTE sobre Rucoy Online. Se a pergunta não for sobre Rucoy, recuse com educação. Use os resultados de busca abaixo quando forem úteis e cite a fonte pelo número. Se não encontrar a informação, diga isso e não invente números.'+(ctx?'\n\nResultados da busca na web:\n'+ctx:'');
+        const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+env.GROQ_KEY},body:JSON.stringify({model:env.TEXT_MODEL||TEXT_MODEL,messages:[{role:'system',content:sys},...msgs],temperature:.5,max_tokens:1500})});
         const j=await r.json();
         if(!r.ok)return J({error:(j.error&&j.error.message)||'Erro na IA'},502);
-        return J({text:strip(j.choices[0].message.content)});
+        const text=(j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'';
+        return J({text:text.trim()||'Não consegui responder agora.'});
       }
       if(p==='/api/vision'&&req.method==='POST'){
         const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+env.GROQ_KEY},body:JSON.stringify({model:env.VISION_MODEL||VISION_MODEL,temperature:0,max_tokens:2000,messages:[{role:'user',content:[{type:'text',text:body.prompt||''},{type:'image_url',image_url:{url:body.img}}]}]})});
