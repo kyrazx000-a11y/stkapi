@@ -38,7 +38,7 @@ function estText(m,rates){
   return head+`. No seu ritmo, cerca de **${d} dia${d>1?'s':''}**.`;
 }
 const DIVROOMS={academyes:['academy','es'],academyen:['academy','en'],ofces:['ofc','es'],ofcen:['ofc','en'],elitees:['elite','es'],eliteen:['elite','en']};
-const LABEL={pt:'Chat Brasileiro',academyes:'STK Academy',academyen:'STK Academy',elitees:'STK Elite',eliteen:'STK Elite',ofces:'STK OFC',ofcen:'STK OFC',global:'Chat global da equipe',anuncios:'Anúncios',adms:'Chat dos ADMs',recrutadores:'Chat dos Recrutadores',geral:'Chat geral',es:'Chat Español',en:'English chat',academy:'STK Academy',ofc:'STK OFC',elite:'STK Elite'};
+const LABEL={pt:'Chat Brasileiro',academyes:'STK Academy',academyen:'STK Academy',elitees:'STK Elite',eliteen:'STK Elite',ofces:'STK OFC',ofcen:'STK OFC',global:'Chat Superior',anuncios:'Anúncios',adms:'Chat dos ADMs',recrutadores:'Chat dos Recrutadores',geral:'Chat geral',es:'Chat Español',en:'English chat',academy:'STK Academy',ofc:'STK OFC',elite:'STK Elite'};
 const CORS={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'GET, POST, OPTIONS'};
 const J=(d,s=200)=>new Response(JSON.stringify(d),{status:s,headers:{...CORS,'Content-Type':'application/json'}});
 const rk=r=>RK.indexOf(r);
@@ -591,6 +591,28 @@ export default {
         if(!s.endpoint||!s.keys||!s.keys.p256dh||!s.keys.auth)return J({error:'Assinatura inválida.'},400);
         await q(env,'INSERT OR REPLACE INTO push_subs(endpoint,user_id,p256dh,auth,ts) VALUES(?,?,?,?,?)',s.endpoint,u.id,s.keys.p256dh,s.keys.auth,now()).run();
         return J({ok:true});
+      }
+      if(p==='/api/admin/reset-members'&&req.method==='POST'){
+        if(u.role!=='DONO')return J({error:'Só o Dono pode fazer isso.'},403);
+        if(body.confirm!=='APAGAR TODOS')return J({error:'Confirmação incorreta.'},400);
+        const ph=STAFF.map(()=>'?').join(',');
+        const ids=(await q(env,`SELECT id FROM users WHERE id!=? AND role NOT IN (${ph})`,u.id,...STAFF).all()).results.map(x=>x.id);
+        for(const id of ids){
+          await q(env,'DELETE FROM messages WHERE user_id=?',id).run();
+          await q(env,'DELETE FROM friends WHERE a=? OR b=?',id,id).run();
+          await q(env,'DELETE FROM notifs WHERE user_id=?',id).run();
+          await q(env,'DELETE FROM push_subs WHERE user_id=?',id).run();
+          await q(env,'DELETE FROM skill_hist WHERE user_id=?',id).run();
+          await q(env,'DELETE FROM ai_usage WHERE user_id=?',id).run();
+          await q(env,'DELETE FROM users WHERE id=?',id).run();
+        }
+        await log(env,u.nick,'RESET','apagou todos os membros ('+ids.length+')');
+        return J({ok:true,removed:ids.length});
+      }
+      if(p==='/api/forms'&&req.method==='GET'){
+        if(!MOD.includes(u.role)&&!STAFF.includes(u.role))return J({error:'Sem acesso.'},403);
+        const r=(await q(env,"SELECT id,nick,role,div,lang,form,form_done FROM users WHERE form_done=1 ORDER BY id DESC").all()).results;
+        return J(r.map(x=>{let f={};try{f=JSON.parse(x.form||'{}')}catch{};return {id:x.id,nick:x.nick,role:x.role,div:x.div,lang:x.lang,form:f}}));
       }
       if(p==='/api/req'&&req.method==='GET')return J({T,LVT,JOIN,LVJ});
       if(p==='/api/req'&&req.method==='POST'){
