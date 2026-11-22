@@ -748,7 +748,8 @@ export default {
         if(env.TAVILY_KEY){
           try{
             const qs=['Rucoy Online '+question,'Rucoy Online guia '+question,'Rucoy '+question+' wiki'];
-            const res=await Promise.all(qs.map(qq=>fetch('https://api.tavily.com/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:env.TAVILY_KEY,query:qq,max_results:20,search_depth:'basic'})}).then(r=>r.json()).catch(()=>({results:[]}))));
+            const reqs=qs.map((qq,i)=>({query:qq,max_results:20,search_depth:'basic',...(i===0?{include_domains:['rucoyonline.com']}:{})}));
+            const res=await Promise.all(reqs.map(rq=>fetch('https://api.tavily.com/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:env.TAVILY_KEY,...rq})}).then(r=>r.json()).catch(()=>({results:[]}))));
             const seen=new Set(),fontes=[];
             for(const sj of res)for(const x of (sj.results||[])){if(!x.url||seen.has(x.url))continue;seen.add(x.url);fontes.push(x)}
             const top=fontes.slice(0,50);
@@ -756,12 +757,13 @@ export default {
             ctx=top.map((x,i)=>`[${i+1}] ${x.title} (${x.url})\n${String(x.content||'').slice(0,250)}`).join('\n\n');
           }catch(e){ctx='';nFontes=0}
         }
-        const sys='Você é o assistente da guilda STK no jogo Rucoy Online. Responda em português do Brasil, de forma curta, SOMENTE sobre Rucoy Online; se a pergunta não for sobre Rucoy, recuse com educação. Você SEMPRE deve dar uma resposta. Nunca diga que não encontrou fonte confiável. Recebeu até 50 fontes: conte quantas fontes apoiam cada resposta possível e responda com a resposta que aparece em mais fontes. Se duas respostas empatarem, diga que pode ser uma destas duas e explique as duas. Cite os números das fontes que sustentam a resposta, por exemplo [3][7]. Não invente números que não aparecem nas fontes.'+(ctx?'\n\nFontes encontradas na web ('+nFontes+'):\n'+ctx:'\n\nNenhuma fonte foi encontrada; responda com o que você sabe e avise que não está confirmado.')
+        const sys='Você é o assistente da guilda STK no jogo Rucoy Online. Responda em português do Brasil, de forma curta, SOMENTE sobre Rucoy Online; se a pergunta não for sobre Rucoy, recuse com educação. Você SEMPRE deve dar uma resposta. Nunca diga que não encontrou fonte confiável. Recebeu até 50 fontes: conte quantas fontes apoiam cada resposta possível e responda com a resposta que aparece em mais fontes. Se duas respostas empatarem, diga que pode ser uma destas duas e explique as duas. Cite os números das fontes que sustentam a resposta, por exemplo [3][7]. Priorize as fontes do site oficial do Rucoy Online (rucoyonline.com) quando existirem. Escreva em texto simples: não use asteriscos, negrito, títulos com # nem markdown.'+(ctx?'\n\nFontes encontradas na web ('+nFontes+'):\n'+ctx:'\n\nNenhuma fonte foi encontrada; responda com o que você sabe e avise que não está confirmado.')
         const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+env.GROQ_KEY},body:JSON.stringify({model:env.TEXT_MODEL||TEXT_MODEL,messages:[{role:'system',content:sys},...msgs],temperature:.5,max_tokens:1500})});
         const j=await r.json();
         if(!r.ok)return J({error:(j.error&&j.error.message)||'Erro na IA'},502);
         const text=(j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content)||'';
-        return J({text:text.trim()||'Não consegui responder agora.'});
+        const limpo=text.replace(/\*\*/g,'').replace(/\*/g,'').replace(/^#+\s*/gm,'').trim();
+        return J({text:limpo||'Não consegui responder agora.'});
       }
       if(p==='/api/vision'&&req.method==='POST'){
         const r=await fetch('https://api.groq.com/openai/v1/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+env.GROQ_KEY},body:JSON.stringify({model:env.VISION_MODEL||VISION_MODEL,temperature:0,max_tokens:2000,messages:[{role:'user',content:[{type:'text',text:body.prompt||''},{type:'image_url',image_url:{url:body.img}}]}]})});
