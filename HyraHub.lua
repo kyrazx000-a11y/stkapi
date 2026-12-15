@@ -72,6 +72,7 @@ local ICONS = {
 	Inicio = "",
 	Jogadores = "",
 	Jogador = "",
+	Modulos = "",
 	Ferramentas = "",
 	Aparencia = "",
 	Informacoes = "",
@@ -92,6 +93,7 @@ local FALLBACK_ICONS = {
 	Inicio = "🏠",
 	Jogadores = "👥",
 	Jogador = "🏃",
+	Modulos = "🧩",
 	Ferramentas = "🛠",
 	Aparencia = "🎨",
 	Informacoes = "ℹ",
@@ -1893,6 +1895,43 @@ ModuleAPI.register({
 	Disable = restorePlayerEffects,
 })
 
+local clockLabel, clockConn
+ModuleAPI.register({
+	Id = "clock",
+	Name = "Relógio flutuante",
+	Desc = "Mostra a hora do seu dispositivo no canto da tela.",
+	Default = false,
+	Enable = function()
+		clockLabel = new("TextLabel", {
+			Name = "HyraClock",
+			Parent = gui,
+			AnchorPoint = Vector2.new(0, 0),
+			Position = UDim2.new(0, 12, 0, 10),
+			Size = UDim2.fromOffset(74, 26),
+			BackgroundColor3 = THEME.Black,
+			Text = os.date("%H:%M"),
+			TextColor3 = THEME.Text,
+			Font = Enum.Font.GothamBlack,
+			TextSize = 14,
+		}, { corner(8), stroke(THEME.Red, 1.5, 0.1) })
+		clockConn = RunService.Heartbeat:Connect(function()
+			if clockLabel and clockLabel.Parent then
+				clockLabel.Text = os.date("%H:%M")
+			end
+		end)
+	end,
+	Disable = function()
+		if clockConn then
+			clockConn:Disconnect()
+			clockConn = nil
+		end
+		if clockLabel then
+			clockLabel:Destroy()
+			clockLabel = nil
+		end
+	end,
+})
+
 -- MÓDULOS (gerada a partir do registro; adicionar um módulo novo não mexe aqui) ----
 local pgModules = createTab("Modulos", "Módulos", 4)
 addSection(pgModules, "Recursos instalados")
@@ -1918,6 +1957,8 @@ end
 for _, def in ipairs(ModuleRegistry) do
 	ModuleAPI.setState(def, def.Default, "load") -- aciona Enable/Disable sem contar como salvamento
 end
+addSection(pgModules, "Extras")
+
 addSection(pgModules, "Adicionar módulos")
 addInfo(
 	pgModules,
