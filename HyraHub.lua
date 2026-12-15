@@ -47,7 +47,7 @@ end
 ----------------------------------------------------------------------
 local CONFIG = {
 	Name = "HYRA HUB",
-	Version = "3.0",
+	Version = "4.0",
 	ToggleKey = Enum.KeyCode.RightShift,
 	SplashTime = 2.2,
 	WindowHeight = 380,
@@ -59,14 +59,14 @@ local CONFIG = {
 
 -- >>> IDs DOS ÍCONES: "rbxassetid://NUMERO". Vazio = símbolo padrão. <<<
 local ICONS = {
-	Logo = "",
-	Inicio = "",
-	Jogadores = "",
-	Jogador = "",
-	Ferramentas = "",
-	Aparencia = "",
-	Informacoes = "",
-	Config = "",
+	Logo = "", -- opcional: logo oficial do Hyra Hub
+	Inicio = "", -- icon home white.png
+	Jogadores = "", -- jogadores.png
+	Jogador = "", -- jogador.png
+	Ferramentas = "", -- ferramentas .jpg
+	Aparencia = "", -- paleta de cor.png
+	Informacoes = "", -- informações.jpeg
+	Config = "", -- engrenagem.png
 	Fechar = "",
 	Minimizar = "",
 	Expandir = "",
@@ -123,7 +123,7 @@ local function buildPalette(hueDeg)
 		Row = hsv(h, 0.62, 0.125),
 		RowHover = hsv(h, 0.67, 0.18),
 		Input = hsv(h, 0.55, 0.07),
-		Off = hsv(h, 0.48, 0.245),
+		Off = hsv(h, 0.48, 0.34),
 		BgTop = hsv(h, 0.50, 0.08),
 		TitleA = hsv(h, 0.06, 1),
 	}
@@ -133,7 +133,7 @@ local THEME = {
 	Black = Color3.fromRGB(8, 8, 10),
 	Text = Color3.fromRGB(245, 245, 247),
 	SubText = Color3.fromRGB(192, 192, 200),
-	Muted = Color3.fromRGB(125, 105, 110),
+	Muted = Color3.fromRGB(170, 150, 158),
 	Base = Color3.new(1, 1, 1), -- só base para UIGradient
 }
 local currentPalette = buildPalette(CONFIG.DefaultHue)
@@ -905,7 +905,7 @@ selectTab = function(name)
 		local active = (n == name)
 		tween(t.bg, 0.2, { BackgroundTransparency = active and 0 or 1 })
 		tween(t.stroke, 0.2, { Transparency = active and 0 or 1 })
-		tween(t.bar, 0.2, { BackgroundTransparency = active and 0 or 1 })
+		tween(t.bar, 0.12, { BackgroundTransparency = 1 })
 		tween(t.name, 0.2, { TextColor3 = active and THEME.Text or THEME.SubText })
 		if active then
 			if currentTab ~= n then
@@ -1508,18 +1508,32 @@ local avatarImg = new("ImageLabel", {
 }, { corner(12), stroke(THEME.RedDark, 1.5, 0) })
 local pName = label(profile, "Nenhum jogador selecionado", 16, THEME.Text, Enum.Font.GothamBlack, {
 	Position = UDim2.fromOffset(124, 14),
-	Size = UDim2.new(1, -134, 0, 22),
+	Size = UDim2.new(1, -140, 0, 22),
 })
 local pUser = label(profile, "Toque em um jogador da lista", 13, THEME.RedLight, Enum.Font.GothamBold, {
 	Position = UDim2.fromOffset(124, 38),
-	Size = UDim2.new(1, -134, 0, 18),
+	Size = UDim2.new(1, -140, 0, 18),
 })
 local pInfo = label(profile, "", 12, THEME.SubText, Enum.Font.Gotham, {
-	Position = UDim2.fromOffset(124, 58),
-	Size = UDim2.new(1, -134, 0, 32),
+	Position = UDim2.fromOffset(124, 60),
+	Size = UDim2.new(1, -140, 0, 24),
 	TextWrapped = true,
 	TextYAlignment = Enum.TextYAlignment.Top,
 })
+local teleportButton = new("TextButton", {
+	Parent = profile,
+	AnchorPoint = Vector2.new(1, 1),
+	Position = UDim2.new(1, -12, 1, -9),
+	Size = UDim2.fromOffset(126, 28),
+	BackgroundColor3 = THEME.RedDark,
+	BorderSizePixel = 0,
+	Text = "TELEPORTAR",
+	TextColor3 = THEME.Text,
+	TextSize = 12,
+	Font = Enum.Font.GothamBlack,
+	AutoButtonColor = true,
+	Visible = false,
+}, { corner(7), stroke(THEME.RedLight, 1, 0.15) })
 
 local function teleportToSelected()
 	local target = selectedPlayer
@@ -1531,18 +1545,37 @@ local function teleportToSelected()
 		notify("Esse é você", "Aviso")
 		return
 	end
-	local myRoot = getRoot()
-	local tRoot = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
-	if not (myRoot and tRoot) then
-		notify("Personagem indisponível", "Erro")
+	-- O servidor cria esta RemoteFunction e valida a permissão. Não movemos
+	-- o personagem pelo cliente: isso não é confiável nem replicável.
+	local remoteFolder = ReplicatedStorage:FindFirstChild("HyraHubRemotes")
+	local remote = remoteFolder and remoteFolder:FindFirstChild("RequestTeleport")
+	if not remote or not remote:IsA("RemoteFunction") then
+		notify("Teleporte não configurado no servidor", "Erro")
 		return
 	end
-	myRoot.CFrame = tRoot.CFrame * CFrame.new(0, 0, 4)
-	notify("Teleportado (pode ser revertido pelo jogo)", "Sucesso")
+	teleportButton.Active = false
+	teleportButton.Text = "AGUARDE..."
+	local ok, accepted, message = pcall(function()
+		return remote:InvokeServer(target)
+	end)
+	teleportButton.Active = true
+	teleportButton.Text = "TELEPORTAR"
+	if not ok then
+		notify("Falha ao solicitar teleporte", "Erro")
+	elseif accepted then
+		notify(message or "Teleporte autorizado", "Sucesso")
+	else
+		notify(message or "Teleporte não autorizado", "Aviso")
+	end
 end
+
+teleportButton.Activated:Connect(function()
+	safe(teleportToSelected)
+end)
 
 local function showProfile(p)
 	selectedPlayer = p
+	teleportButton.Visible = p ~= nil and p ~= player
 	if not p then
 		pName.Text = "Nenhum jogador selecionado"
 		pUser.Text = "Toque em um jogador da lista"
@@ -1552,15 +1585,10 @@ local function showProfile(p)
 	end
 	pName.Text = p.DisplayName
 	pUser.Text = "@" .. p.Name
-	pInfo.Text = "ID: " .. p.UserId .. "\nConta: " .. p.AccountAge .. " dias" .. (p == player and "  (você)" or "")
+	pInfo.Text = "ID: " .. p.UserId .. "  •  Conta: " .. p.AccountAge .. " dias"
 	avatarImg.Image = ""
 	loadAvatar(avatarImg, p.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
 end
-
-addButton(pgPlayers, {
-	Name = "Teleportar até o jogador", Desc = "Move SÓ o seu personagem (depende do jogo).",
-	Button = "Teleportar", Icon = "Teleporte", Callback = teleportToSelected,
-})
 
 local listHeader = addSection(pgPlayers, "Jogadores no servidor")
 local playerRows = {}
@@ -1594,10 +1622,10 @@ local function refreshPlayers()
 			Parent = pgPlayers,
 			LayoutOrder = nextOrder(pgPlayers),
 			Size = UDim2.new(1, 0, 0, 46),
-			BackgroundColor3 = THEME.Row,
+			BackgroundColor3 = p == selectedPlayer and THEME.RowHover or THEME.Row,
 			Text = "",
 			AutoButtonColor = false,
-		}, { corner(8), stroke(p == selectedPlayer and THEME.Red or THEME.RedDark, 1, p == selectedPlayer and 0 or 0.2) })
+		}, { corner(8), stroke(p == selectedPlayer and THEME.RedLight or THEME.RedDark, p == selectedPlayer and 1.5 or 1, p == selectedPlayer and 0 or 0.2) })
 		local av = new("ImageLabel", {
 			Parent = row,
 			Position = UDim2.fromOffset(8, 5),
@@ -1616,7 +1644,7 @@ local function refreshPlayers()
 		})
 		ripple(row)
 		hover(row, "Row", "RowHover")
-		row.MouseButton1Click:Connect(function()
+		row.Activated:Connect(function()
 			showProfile(p)
 			playersDirty = true
 			refreshPlayers()
@@ -1668,6 +1696,7 @@ tabs.Jogadores.onShow = function()
 	end
 end
 connectPlayerList()
+
 
 -- JOGADOR (movimento, câmera, personagem) -------------------------------
 local pgPlayer = createTab("Jogador", "Jogador", 3)
@@ -2218,6 +2247,37 @@ local splashLogo = createLogo(splashInner, 150, UDim.new(0, 24), {
 })
 local logoScale = new("UIScale", { Parent = splashLogo, Scale = 0.5 })
 
+-- Movimento estilo DVD: limites calculados pelo tamanho real do logo e da tela.
+local splashVelocity = Vector2.new(155, 118)
+local splashCenter = Vector2.new(camera.ViewportSize.X * 0.5, camera.ViewportSize.Y * 0.5 - 70)
+local splashMotionConn
+splashMotionConn = RunService.RenderStepped:Connect(function(dt)
+	if not splash.Parent or not splashLogo.Parent then
+		if splashMotionConn then splashMotionConn:Disconnect() end
+		return
+	end
+	local bounds = splash.AbsoluteSize
+	local half = splashLogo.AbsoluteSize * 0.5
+	local minX, maxX = half.X + 8, math.max(half.X + 8, bounds.X - half.X - 8)
+	local minY, maxY = half.Y + 8, math.max(half.Y + 8, bounds.Y - half.Y - 8)
+	splashCenter += splashVelocity * math.min(dt, 0.05)
+	if splashCenter.X <= minX then
+		splashCenter = Vector2.new(minX, splashCenter.Y)
+		splashVelocity = Vector2.new(math.abs(splashVelocity.X), splashVelocity.Y)
+	elseif splashCenter.X >= maxX then
+		splashCenter = Vector2.new(maxX, splashCenter.Y)
+		splashVelocity = Vector2.new(-math.abs(splashVelocity.X), splashVelocity.Y)
+	end
+	if splashCenter.Y <= minY then
+		splashCenter = Vector2.new(splashCenter.X, minY)
+		splashVelocity = Vector2.new(splashVelocity.X, math.abs(splashVelocity.Y))
+	elseif splashCenter.Y >= maxY then
+		splashCenter = Vector2.new(splashCenter.X, maxY)
+		splashVelocity = Vector2.new(splashVelocity.X, -math.abs(splashVelocity.Y))
+	end
+	splashLogo.Position = UDim2.fromScale(splashCenter.X / math.max(bounds.X, 1), splashCenter.Y / math.max(bounds.Y, 1))
+end)
+
 local splashTitle = label(splashInner, CONFIG.Name .. " " .. CONFIG.Version, 42, THEME.Base, Enum.Font.GothamBlack, {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.new(0.5, 0, 0.5, 50),
@@ -2250,6 +2310,10 @@ local barFill = new("Frame", {
 
 -- Rede de segurança: a abertura nunca fica presa na tela
 task.delay(CONFIG.SplashTime + 14, function()
+	if splashMotionConn then
+		splashMotionConn:Disconnect()
+		splashMotionConn = nil
+	end
 	if splash.Parent then
 		splash:Destroy()
 	end
@@ -2292,6 +2356,10 @@ status.Text = "Pronto!"
 task.wait(0.3)
 tween(splash, 0.45, { GroupTransparency = 1 })
 task.wait(0.5)
+if splashMotionConn then
+	splashMotionConn:Disconnect()
+	splashMotionConn = nil
+end
 if splash.Parent then
 	splash:Destroy()
 end
