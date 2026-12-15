@@ -1,5 +1,5 @@
 --[[
-	HYRA HUB 4.0
+	HYRA HUB 5.0
 	Tipo: LocalScript
 	Local: StarterPlayer > StarterPlayerScripts
 
@@ -17,6 +17,12 @@
 
 	NOVO NA 4.0: cartões de jogadores, teleporte validado no SERVIDOR, textos mais vivos,
 	seleção de aba sem barra lateral, logo "DVD" na abertura.
+
+	NOVO NA 5.0: arquitetura de MÓDULOS (seção === 8a). Cada recurso ligável/desligável
+	(hoje: Jogadores, Jogador) é registrado com nome, descrição, ícone, verificação de
+	compatibilidade, Enable/Disable e limpeza. A aba "Módulos" é gerada a partir desse
+	registro — adicionar um módulo novo não exige mexer no layout da GUI. Veja o guia
+	"Como criar um módulo" no arquivo GUIA_MODULOS.md.
 
 	SALVAMENTO PERMANENTE: o DataStore só existe no servidor. A lógica fica aqui;
 	"Hyra Hub 3.0 - Servidor.lua" (Script em ServerScriptService) só lê/grava.
@@ -50,7 +56,7 @@ end
 ----------------------------------------------------------------------
 local CONFIG = {
 	Name = "HYRA HUB",
-	Version = "4.0",
+	Version = "5.0",
 	ToggleKey = Enum.KeyCode.RightShift,
 	SplashTime = 2.2,
 	WindowHeight = 380,
@@ -493,10 +499,7 @@ local searchables = {} -- página -> {{frame, key, section, dyn}}
 local tabs = {}
 
 local S = { walk = 16, jump = 50, walkMod = false, jumpMod = false, infjump = false }
-local Modules = {
-	players = { enabled = true, tab = "Jogadores" },
-	player = { enabled = true, tab = "Jogador" },
-}
+-- Módulos: registrados via ModuleAPI (seção 8a), perto da aba de cada um.
 
 -- funções definidas mais abaixo, usadas por callbacks
 local refreshHeartbeat
@@ -1181,6 +1184,7 @@ local function addToggle(page, o)
 	registry[o.Key] = { Type = "boolean", Set = set, Default = o.Default or false }
 	set(o.Default or false, "init")
 	addSearchable(page, row, o.Name .. " " .. (o.Desc or ""), false)
+	return set
 end
 
 local scrollLocks = setmetatable({}, { __mode = "k" })
@@ -1291,6 +1295,87 @@ end
 
 ----------------------------------------------------------------------
 -- === 8. MÓDULOS, ABAS E FUNÇÕES
+
+----------------------------------------------------------------------
+-- === 8a. ARQUITETURA DE MÓDULOS
+-- Cada recurso ligável/desligável é um "módulo": nome, descrição, ícone,
+-- verificação de compatibilidade (Requires), Enable/Disable e nada mais
+-- precisa mudar no layout da GUI para adicionar um novo. A aba "Módulos"
+-- (seção 8c) é gerada a partir deste registro.
+-- Guia completo com um exemplo pronto para copiar: GUIA_MODULOS.md.
+----------------------------------------------------------------------
+local ModuleAPI = {}
+local ModuleRegistry = {} -- lista, na ordem de registro
+local ModuleById = {}
+
+-- def = {
+--   Id = "string único", Name = "Nome exibido", Desc = "descrição curta",
+--   Icon = "chave em ICONS/FALLBACK_ICONS" (opcional),
+--   Tab = { id = "...", title = "...", order = N } (opcional: módulo com aba própria),
+--   Default = true/false (estado inicial),
+--   Requires = function() return disponivel:boolean, motivo:string? end (opcional),
+--   Enable = function() end, Disable = function() end (opcional),
+-- }
+function ModuleAPI.register(def)
+	assert(type(def) == "table" and type(def.Id) == "string" and def.Id ~= "", "módulo precisa de Id")
+	assert(not ModuleById[def.Id], "módulo duplicado: " .. tostring(def.Id))
+	def.Enabled = false
+	def.Available = true
+	def.Reason = nil
+	ModuleById[def.Id] = def
+	table.insert(ModuleRegistry, def)
+	return def
+end
+
+local function checkAvailability(def)
+	if def.Requires then
+		local okCall, a, b = pcall(def.Requires)
+		if okCall then
+			def.Available, def.Reason = (a and true or false), (not a) and b or nil
+		else
+			def.Available, def.Reason = false, "erro ao verificar: " .. tostring(a)
+		end
+	else
+		def.Available, def.Reason = true, nil
+	end
+	return def.Available
+end
+
+local function setModuleState(def, on, mode)
+	if on and not checkAvailability(def) then
+		notify(def.Name .. " indisponível: " .. (def.Reason or "requisito não atendido"), "Aviso")
+		on = false
+	end
+	if on == def.Enabled then
+		return
+	end
+	def.Enabled = on
+	if def.Tab and tabs[def.Tab.id] then
+		tabs[def.Tab.id].button.Visible = on
+		if not on and currentTab == def.Tab.id then
+			selectTab("Inicio")
+		end
+	end
+	local ok, err = pcall(on and (def.Enable or function() end) or (def.Disable or function() end))
+	if not ok then
+		warn("[HYRA HUB] módulo " .. def.Id .. " erro ao " .. (on and "ativar" or "desativar") .. ": " .. tostring(err))
+		notify(def.Name .. ": erro ao " .. (on and "ativar" or "desativar"), "Erro")
+	end
+	if def.row then
+		def.row.setVisualState(on)
+	end
+	if mode == "user" or mode == "load" then
+		values["mod_" .. def.Id] = on
+		if mode == "user" then
+			Save.queue()
+		end
+	end
+end
+ModuleAPI.setState = setModuleState
+ModuleAPI.checkAvailability = checkAvailability
+ModuleAPI.list = ModuleRegistry
+ModuleAPI.byId = ModuleById
+
 ----------------------------------------------------------------------
 local function getHumanoid()
 	local c = player.Character
@@ -1315,7 +1400,7 @@ end
 
 local function applyHumanoid()
 	local h = getHumanoid()
-	if not h or not Modules.player.enabled then
+	if not h or not (ModuleById.player and ModuleById.player.Enabled) then
 		return
 	end
 	if S.walkMod then
@@ -1339,7 +1424,7 @@ end)
 local jumpConn
 setInfJump = function(on)
 	S.infjump = on
-	if on and Modules.player.enabled then
+	if on and ModuleById.player and ModuleById.player.Enabled then
 		if not jumpConn then
 			jumpConn = UserInputService.JumpRequest:Connect(function()
 				local h = getHumanoid()
@@ -1378,25 +1463,6 @@ reapplyPlayerEffects = function()
 		end
 	end
 	setInfJump(values.infjump == true)
-end
-
-local function setModuleEnabled(id, on)
-	local m = Modules[id]
-	m.enabled = on
-	tabs[m.tab].button.Visible = on
-	if not on and currentTab == m.tab then
-		selectTab("Inicio")
-	end
-	if id == "player" then
-		if on then
-			reapplyPlayerEffects()
-		else
-			restorePlayerEffects()
-		end
-	end
-	if m.onToggle then
-		safe(m.onToggle, on)
-	end
 end
 
 -- INÍCIO ---------------------------------------------------------------
@@ -1741,20 +1807,26 @@ local function disconnectPlayerList()
 	end
 	table.clear(playerConns)
 end
-Modules.players.onToggle = function(on)
-	if on then
+ModuleAPI.register({
+	Id = "players",
+	Name = "Módulo Jogadores",
+	Desc = "Aba com lista, perfil, avatar e teleporte.",
+	Icon = "Jogadores",
+	Tab = { id = "Jogadores" },
+	Default = true,
+	Enable = function()
 		connectPlayerList()
 		playersDirty = true
-	else
+	end,
+	Disable = function()
 		disconnectPlayerList()
-	end
-end
+	end,
+})
 tabs.Jogadores.onShow = function()
 	if playersDirty then
 		refreshPlayers()
 	end
 end
-connectPlayerList()
 
 -- JOGADOR (movimento, câmera, personagem) -------------------------------
 local pgPlayer = createTab("Jogador", "Jogador", 3)
@@ -1785,7 +1857,7 @@ addSection(pgPlayer, "Física e câmera")
 addSlider(pgPlayer, {
 	Key = "gravity", Name = "Gravidade", Min = 50, Max = 300, Default = 196, Step = 1,
 	Callback = function(v)
-		if Modules.player.enabled then
+		if ModuleById.player and ModuleById.player.Enabled then
 			workspace.Gravity = v
 		end
 	end,
@@ -1794,7 +1866,7 @@ addSlider(pgPlayer, {
 	Key = "fov", Name = "Campo de visão (FOV)", Min = 40, Max = 120, Default = 70, Step = 1,
 	Callback = function(v)
 		local cam = workspace.CurrentCamera
-		if cam and Modules.player.enabled then
+		if cam and ModuleById.player and ModuleById.player.Enabled then
 			cam.FieldOfView = v
 		end
 	end,
@@ -1810,8 +1882,51 @@ addButton(pgPlayer, {
 	end,
 })
 
+ModuleAPI.register({
+	Id = "player",
+	Name = "Módulo Jogador",
+	Desc = "Velocidade, pulo, gravidade e FOV. Desligar restaura os valores originais.",
+	Icon = "Jogador",
+	Tab = { id = "Jogador" },
+	Default = true,
+	Enable = reapplyPlayerEffects,
+	Disable = restorePlayerEffects,
+})
+
+-- MÓDULOS (gerada a partir do registro; adicionar um módulo novo não mexe aqui) ----
+local pgModules = createTab("Modulos", "Módulos", 4)
+addSection(pgModules, "Recursos instalados")
+for _, def in ipairs(ModuleRegistry) do
+	checkAvailability(def)
+	local desc = def.Desc or ""
+	if not def.Available then
+		desc = desc .. " — indisponível: " .. (def.Reason or "requisito não atendido")
+	end
+	local setVisual = addToggle(pgModules, {
+		Key = "mod_" .. def.Id,
+		Name = def.Name,
+		Desc = desc,
+		Default = def.Default,
+		Callback = function(v)
+			ModuleAPI.setState(def, v, "user")
+		end,
+	})
+	def.row = { setVisualState = function(v)
+		setVisual(v, "init")
+	end }
+end
+for _, def in ipairs(ModuleRegistry) do
+	ModuleAPI.setState(def, def.Default, "load") -- aciona Enable/Disable sem contar como salvamento
+end
+addSection(pgModules, "Adicionar módulos")
+addInfo(
+	pgModules,
+	"Novos recursos administrativos para o seu próprio jogo entram aqui sem precisar mexer no"
+		.. " layout da GUI. Veja o guia \"Como criar um módulo\" em GUIA_MODULOS.md."
+)
+
 -- FERRAMENTAS (utilitários e módulos) -----------------------------------
-local pgTools = createTab("Ferramentas", "Ferramentas", 4)
+local pgTools = createTab("Ferramentas", "Ferramentas", 5)
 addSection(pgTools, "Utilitários")
 addToggle(pgTools, {
 	Key = "showfps", Name = "Mostrar FPS na tela", Desc = "Contador no canto superior direito.", Default = false,
@@ -1826,22 +1941,8 @@ addButton(pgTools, {
 		tween(scaler, 0.4, { Position = defaultPosition() })
 	end,
 })
-addSection(pgTools, "Módulos")
-addToggle(pgTools, {
-	Key = "mod_players", Name = "Módulo Jogadores", Desc = "Aba com lista, perfil e avatar.", Default = true,
-	Callback = function(v)
-		setModuleEnabled("players", v)
-	end,
-})
-addToggle(pgTools, {
-	Key = "mod_player", Name = "Módulo Jogador", Desc = "Velocidade, pulo, gravidade, FOV. Desligar restaura o original.", Default = true,
-	Callback = function(v)
-		setModuleEnabled("player", v)
-	end,
-})
-
 -- APARÊNCIA (cores e tamanho) -------------------------------------------
-local pgLook = createTab("Aparencia", "Aparência", 5)
+local pgLook = createTab("Aparencia", "Aparência", 6)
 addSection(pgLook, "Cor do menu")
 
 local swatchRow = new("Frame", {
@@ -1902,7 +2003,7 @@ addSlider(pgLook, {
 })
 
 -- INFO ---------------------------------------------------------------------
-local pgInfo = createTab("Informacoes", "Info", 6)
+local pgInfo = createTab("Informacoes", "Info", 7)
 addSection(pgInfo, "Sobre")
 addInfo(pgInfo, CONFIG.Name .. " " .. CONFIG.Version .. "\nMenu para uso no seu próprio jogo ou ambiente autorizado.")
 addSection(pgInfo, "Diagnóstico de salvamento")
@@ -1911,7 +2012,7 @@ addSection(pgInfo, "Teleporte")
 local infoTeleportLbl = addInfo(pgInfo, "Verificando...")
 
 -- CONFIG (salvar, carregar, código, padrões) --------------------------------
-local pgConfig = createTab("Config", "Config.", 7)
+local pgConfig = createTab("Config", "Config.", 8)
 addSection(pgConfig, "Salvamento no servidor")
 addButton(pgConfig, {
 	Name = "Salvar agora", Desc = "Envia as configurações ao servidor.", Button = "Salvar", Icon = "Salvar",
