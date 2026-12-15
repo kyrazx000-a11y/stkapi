@@ -1,5 +1,5 @@
 --[[
-	HYRA HUB 3.0
+	HYRA HUB 4.0
 	Tipo: LocalScript
 	Local: StarterPlayer > StarterPlayerScripts
 
@@ -14,6 +14,9 @@
 	  === 8. MÓDULOS, ABAS E FUNÇÕES (adicione seus recursos aqui)
 	  === 9. LAYOUT, TEMA, ABRIR/FECHAR
 	  === 10. ABERTURA E INÍCIO
+
+	NOVO NA 4.0: cartões de jogadores, teleporte validado no SERVIDOR, textos mais vivos,
+	seleção de aba sem barra lateral, logo "DVD" na abertura.
 
 	SALVAMENTO PERMANENTE: o DataStore só existe no servidor. A lógica fica aqui;
 	"Hyra Hub 3.0 - Servidor.lua" (Script em ServerScriptService) só lê/grava.
@@ -47,7 +50,7 @@ end
 ----------------------------------------------------------------------
 local CONFIG = {
 	Name = "HYRA HUB",
-	Version = "3.0",
+	Version = "4.0",
 	ToggleKey = Enum.KeyCode.RightShift,
 	SplashTime = 2.2,
 	WindowHeight = 380,
@@ -132,8 +135,8 @@ end
 local THEME = {
 	Black = Color3.fromRGB(8, 8, 10),
 	Text = Color3.fromRGB(245, 245, 247),
-	SubText = Color3.fromRGB(192, 192, 200),
-	Muted = Color3.fromRGB(125, 105, 110),
+	SubText = Color3.fromRGB(224, 210, 214), -- 4.0: mais claro (antes 192,192,200)
+	Muted = Color3.fromRGB(178, 154, 160), -- 4.0: mais claro (antes 125,105,110)
 	Base = Color3.new(1, 1, 1), -- só base para UIGradient
 }
 local currentPalette = buildPalette(CONFIG.DefaultHue)
@@ -564,6 +567,7 @@ end
 -- Só chamamos de "permanente" quando o servidor realmente respondeu.
 ----------------------------------------------------------------------
 local Save = {
+	folder = nil,
 	loadRemote = nil,
 	saveRemote = nil,
 	permanent = false,
@@ -609,6 +613,7 @@ function Save.init()
 		warn("[HYRA HUB] " .. Save.note)
 		return
 	end
+	Save.folder = folder
 	Save.loadRemote = folder:WaitForChild("Load", 4)
 	Save.saveRemote = folder:WaitForChild("Save", 4)
 	Save.permanent = Save.loadRemote ~= nil and Save.saveRemote ~= nil
@@ -728,7 +733,7 @@ local glowOuter = new("Frame", {
 	Size = UDim2.new(1, 8, 1, 8),
 	BackgroundTransparency = 1,
 }, { corner(15) })
-local glowStrokeOuter = stroke(THEME.Red, 6, 1)
+local glowStrokeOuter = stroke(THEME.Red, 4, 1)
 glowStrokeOuter.Parent = glowOuter
 
 local glowInner = new("Frame", {
@@ -904,8 +909,9 @@ selectTab = function(name)
 	for n, t in pairs(tabs) do
 		local active = (n == name)
 		tween(t.bg, 0.2, { BackgroundTransparency = active and 0 or 1 })
-		tween(t.stroke, 0.2, { Transparency = active and 0 or 1 })
-		tween(t.bar, 0.2, { BackgroundTransparency = active and 0 or 1 })
+		if t.icon:IsA("ImageLabel") then
+			tween(t.icon, 0.2, { ImageColor3 = active and THEME.Text or THEME.SubText })
+		end
 		tween(t.name, 0.2, { TextColor3 = active and THEME.Text or THEME.SubText })
 		if active then
 			if currentTab ~= n then
@@ -940,18 +946,6 @@ local function createTab(id, title, order)
 		BorderSizePixel = 0,
 		ZIndex = 1,
 	}, { corner(8), gradient(THEME.TabA, THEME.TabB, 0) })
-	local st = stroke(THEME.Red, 1, 1)
-	st.Parent = bg
-	local bar = new("Frame", {
-		Parent = btn,
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.fromScale(0, 0.5),
-		Size = UDim2.fromOffset(3, 18),
-		BackgroundColor3 = THEME.RedLight,
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ZIndex = 3,
-	}, { round() })
 	local icon = makeIcon(btn, id, 18, THEME.Text, { Position = UDim2.fromOffset(12, 9), ZIndex = 3 })
 	local nameLbl = label(btn, title, 14, THEME.SubText, Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(40, 0),
@@ -982,7 +976,7 @@ local function createTab(id, title, order)
 		}),
 	})
 	searchables[page] = {}
-	tabs[id] = { button = btn, bg = bg, stroke = st, bar = bar, name = nameLbl, icon = icon, page = page }
+	tabs[id] = { button = btn, bg = bg, name = nameLbl, icon = icon, page = page }
 	btn.MouseButton1Click:Connect(function()
 		selectTab(id)
 	end)
@@ -1031,7 +1025,7 @@ local function addSection(page, text)
 end
 
 local function addInfo(page, text)
-	local l = label(page, text, 12, THEME.SubText, Enum.Font.Gotham, {
+	local l = label(page, text, 13, THEME.SubText, Enum.Font.GothamMedium, {
 		LayoutOrder = nextOrder(page),
 		Size = UDim2.new(1, 0, 0, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
@@ -1048,13 +1042,13 @@ local function addButton(page, o)
 		LayoutOrder = nextOrder(page),
 		Size = UDim2.new(1, 0, 0, 56),
 		BackgroundColor3 = THEME.Row,
-	}, { corner(8), stroke(THEME.RedDark, 1, 0.2) })
+	}, { corner(10), stroke(THEME.RedDark, 1, 0.2) })
 
 	label(row, o.Name, 14, THEME.Text, Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(14, 9),
 		Size = UDim2.new(1, -150, 0, 18),
 	})
-	label(row, o.Desc or "", 12, THEME.SubText, Enum.Font.Gotham, {
+	label(row, o.Desc or "", 13, THEME.SubText, Enum.Font.GothamMedium, {
 		Position = UDim2.fromOffset(14, 29),
 		Size = UDim2.new(1, -150, 0, 16),
 	})
@@ -1088,7 +1082,6 @@ local function addButton(page, o)
 	}, {
 		corner(8),
 		gradient(THEME.BtnA, THEME.BtnB, 90),
-		stroke(THEME.RedLight, 1, 0.3),
 	})
 	local textX = 0
 	if o.Icon then
@@ -1127,14 +1120,14 @@ local function addToggle(page, o)
 		BackgroundColor3 = THEME.Row,
 		Text = "",
 		AutoButtonColor = false,
-	}, { corner(8), stroke(THEME.RedDark, 1, 0.2) })
+	}, { corner(10), stroke(THEME.RedDark, 1, 0.2) })
 	local rowStroke = row:FindFirstChildOfClass("UIStroke")
 
 	label(row, o.Name, 14, THEME.Text, Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(14, 9),
 		Size = UDim2.new(1, -110, 0, 18),
 	})
-	label(row, o.Desc or "", 12, THEME.SubText, Enum.Font.Gotham, {
+	label(row, o.Desc or "", 13, THEME.SubText, Enum.Font.GothamMedium, {
 		Position = UDim2.fromOffset(14, 29),
 		Size = UDim2.new(1, -110, 0, 16),
 	})
@@ -1205,7 +1198,7 @@ local function addSlider(page, o)
 		LayoutOrder = nextOrder(page),
 		Size = UDim2.new(1, 0, 0, 64),
 		BackgroundColor3 = THEME.Row,
-	}, { corner(8), stroke(THEME.RedDark, 1, 0.2) })
+	}, { corner(10), stroke(THEME.RedDark, 1, 0.2) })
 
 	label(row, o.Name, 14, THEME.Text, Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(14, 8),
@@ -1424,7 +1417,7 @@ label(card, CONFIG.Name .. " " .. CONFIG.Version, 13, THEME.RedLight, Enum.Font.
 	Position = UDim2.fromOffset(96, 44),
 	Size = UDim2.new(1, -106, 0, 18),
 })
-label(card, "Use as abas para ajustar o jogo.", 12, THEME.SubText, Enum.Font.Gotham, {
+label(card, "Use as abas para ajustar o jogo.", 12, THEME.SubText, Enum.Font.GothamMedium, {
 	Position = UDim2.fromOffset(96, 64),
 	Size = UDim2.new(1, -106, 0, 16),
 })
@@ -1466,7 +1459,7 @@ addInfo(
 		.. "• A busca no cabeçalho filtra as funções da aba atual."
 )
 
--- JOGADORES (lista, perfil e avatar) ------------------------------------
+-- JOGADORES (cartões, perfil, avatar e teleporte) ------------------------
 local pgPlayers = createTab("Jogadores", "Jogadores", 2)
 
 local avatarCache = {}
@@ -1489,82 +1482,166 @@ local function loadAvatar(img, userId, tType, tSize)
 	end)
 end
 
+-- TELEPORTE: quem decide é o SERVIDOR (permissão + validação + espera entre usos).
+-- O cliente só pergunta "posso?" e pede "levar". Sem o Script de servidor, não há teleporte.
+local Teleport = { remote = nil, allowed = false, reason = "verificando...", lastTry = 0 }
+
+function Teleport.init()
+	if not Save.folder then
+		Teleport.reason = (CONFIG.SaveMode ~= "server") and "modo SA: sem servidor, teleporte indisponível"
+			or "Script do servidor não encontrado"
+		return
+	end
+	Teleport.remote = Save.folder:FindFirstChild("Teleport")
+	if not Teleport.remote then
+		Teleport.reason = "o Script do servidor não tem o módulo de teleporte (use o da 4.0)"
+		return
+	end
+	local ok, allowed, reason = pcall(function()
+		return Teleport.remote:InvokeServer("can")
+	end)
+	if ok then
+		Teleport.allowed = (allowed == true)
+		Teleport.reason = Teleport.allowed and "permitido" or tostring(reason or "sem permissão")
+	else
+		Teleport.reason = "erro ao consultar o servidor: " .. tostring(allowed)
+	end
+end
+
+function Teleport.go(target)
+	if not (Teleport.allowed and Teleport.remote) then
+		notify("Teleporte indisponível: " .. Teleport.reason, "Aviso")
+		return
+	end
+	if os.clock() - Teleport.lastTry < 1 then
+		return
+	end
+	Teleport.lastTry = os.clock()
+	task.spawn(function()
+		local ok, success, msg = pcall(function()
+			return Teleport.remote:InvokeServer("go", target.UserId)
+		end)
+		if ok and success == true then
+			notify("Teleportado até " .. target.DisplayName, "Sucesso")
+		else
+			notify("Teleporte negado: " .. tostring(ok and msg or success), "Erro")
+		end
+	end)
+end
+
+-- Perfil do jogador selecionado (avatar + nome + botão de teleporte ao lado)
 local selectedPlayer
 local profile = new("Frame", {
 	Parent = pgPlayers,
 	LayoutOrder = nextOrder(pgPlayers),
-	Size = UDim2.new(1, 0, 0, 128),
+	Size = UDim2.new(1, 0, 0, 140),
 	BackgroundColor3 = THEME.Base,
 }, { corner(10), stroke(THEME.Red, 1, 0.3), gradient(THEME.CardA, THEME.CardB, 0) })
 addSearchable(pgPlayers, profile, "", true)
 
 local avatarImg = new("ImageLabel", {
 	Parent = profile,
-	Position = UDim2.fromOffset(12, 14),
+	Position = UDim2.fromOffset(12, 20),
 	Size = UDim2.fromOffset(100, 100),
 	BackgroundColor3 = THEME.Input,
 	BorderSizePixel = 0,
 	Image = "",
-}, { corner(12), stroke(THEME.RedDark, 1.5, 0) })
+}, { corner(10), stroke(THEME.RedDark, 1, 0) })
 local pName = label(profile, "Nenhum jogador selecionado", 16, THEME.Text, Enum.Font.GothamBlack, {
 	Position = UDim2.fromOffset(124, 14),
 	Size = UDim2.new(1, -134, 0, 22),
 })
-local pUser = label(profile, "Toque em um jogador da lista", 13, THEME.RedLight, Enum.Font.GothamBold, {
-	Position = UDim2.fromOffset(124, 38),
+local pUser = label(profile, "Toque em um cartão da lista", 13, THEME.RedLight, Enum.Font.GothamBold, {
+	Position = UDim2.fromOffset(124, 37),
 	Size = UDim2.new(1, -134, 0, 18),
 })
-local pInfo = label(profile, "", 12, THEME.SubText, Enum.Font.Gotham, {
+local pInfo = label(profile, "", 13, THEME.SubText, Enum.Font.GothamMedium, {
 	Position = UDim2.fromOffset(124, 58),
-	Size = UDim2.new(1, -134, 0, 32),
+	Size = UDim2.new(1, -134, 0, 36),
 	TextWrapped = true,
 	TextYAlignment = Enum.TextYAlignment.Top,
 })
 
-local function teleportToSelected()
-	local target = selectedPlayer
-	if not target or not target.Parent then
-		notify("Selecione um jogador", "Aviso")
-		return
+-- Botão de teleporte: OCULTO enquanto não houver jogador selecionado (e permissão)
+local tpBtn = new("TextButton", {
+	Name = "TeleportButton",
+	Parent = profile,
+	AnchorPoint = Vector2.new(1, 1),
+	Position = UDim2.new(1, -12, 1, -12),
+	Size = UDim2.fromOffset(132, 34),
+	BackgroundTransparency = 1,
+	Text = "",
+	AutoButtonColor = false,
+	Visible = false,
+	ZIndex = 2,
+})
+new("Frame", {
+	Parent = tpBtn,
+	Size = UDim2.fromScale(1, 1),
+	BackgroundColor3 = THEME.Base,
+	BorderSizePixel = 0,
+	ZIndex = 1,
+}, { corner(8), gradient(THEME.BtnA, THEME.BtnB, 90) })
+makeIcon(tpBtn, "Teleporte", 16, THEME.Text, { Position = UDim2.fromOffset(10, 9), ZIndex = 3 })
+label(tpBtn, "Teleportar", 13, THEME.Text, Enum.Font.GothamBold, {
+	Position = UDim2.fromOffset(14, 0),
+	Size = UDim2.new(1, -14, 1, 0),
+	TextXAlignment = Enum.TextXAlignment.Center,
+	ZIndex = 3,
+})
+ripple(tpBtn)
+tpBtn.Activated:Connect(function()
+	local t = selectedPlayer
+	if t and t ~= player and t.Parent then
+		Teleport.go(t)
+	else
+		notify("Selecione outro jogador", "Aviso")
 	end
-	if target == player then
-		notify("Esse é você", "Aviso")
-		return
-	end
-	local myRoot = getRoot()
-	local tRoot = target.Character and target.Character:FindFirstChild("HumanoidRootPart")
-	if not (myRoot and tRoot) then
-		notify("Personagem indisponível", "Erro")
-		return
-	end
-	myRoot.CFrame = tRoot.CFrame * CFrame.new(0, 0, 4)
-	notify("Teleportado (pode ser revertido pelo jogo)", "Sucesso")
-end
+end)
 
-local function showProfile(p)
-	selectedPlayer = p
+local function updateProfileActions()
+	local p = selectedPlayer
+	local canShow = p ~= nil and p ~= player and p.Parent ~= nil and Teleport.allowed
+	tpBtn.Visible = canShow
 	if not p then
 		pName.Text = "Nenhum jogador selecionado"
-		pUser.Text = "Toque em um jogador da lista"
+		pUser.Text = "Toque em um cartão da lista"
 		pInfo.Text = ""
 		avatarImg.Image = ""
 		return
 	end
 	pName.Text = p.DisplayName
 	pUser.Text = "@" .. p.Name
-	pInfo.Text = "ID: " .. p.UserId .. "\nConta: " .. p.AccountAge .. " dias" .. (p == player and "  (você)" or "")
-	avatarImg.Image = ""
-	loadAvatar(avatarImg, p.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+	local info = "ID: " .. p.UserId .. "\nConta: " .. p.AccountAge .. " dias" .. (p == player and "  (você)" or "")
+	if p ~= player and not Teleport.allowed then
+		info = info .. "\nTeleporte: " .. Teleport.reason
+	end
+	pInfo.Text = info
 end
-
-addButton(pgPlayers, {
-	Name = "Teleportar até o jogador", Desc = "Move SÓ o seu personagem (depende do jogo).",
-	Button = "Teleportar", Icon = "Teleporte", Callback = teleportToSelected,
-})
 
 local listHeader = addSection(pgPlayers, "Jogadores no servidor")
 local playerRows = {}
+local rowStyle = {} -- jogador -> { row, stroke }
 local playersDirty = true
+
+-- Atualiza SÓ o visual da seleção (sem recriar os cartões)
+local function styleRows()
+	for p, r in pairs(rowStyle) do
+		local sel = (p == selectedPlayer)
+		tween(r.row, 0.15, { BackgroundColor3 = sel and THEME.RowHover or THEME.Row })
+		tween(r.stroke, 0.15, { Color = sel and THEME.Red or THEME.RedDark, Transparency = sel and 0 or 0.2 })
+	end
+end
+
+local function selectPlayer(p)
+	selectedPlayer = p
+	updateProfileActions()
+	if p then
+		avatarImg.Image = ""
+		loadAvatar(avatarImg, p.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+	end
+	styleRows()
+end
 
 local function refreshPlayers()
 	playersDirty = false
@@ -1572,6 +1649,7 @@ local function refreshPlayers()
 		r:Destroy()
 	end
 	table.clear(playerRows)
+	table.clear(rowStyle)
 	local list = searchables[pgPlayers]
 	for i = #list, 1, -1 do
 		if list[i].dyn then
@@ -1590,43 +1668,52 @@ local function refreshPlayers()
 		if p == selectedPlayer then
 			stillThere = true
 		end
+		-- cartão do jogador: avatar + nome
 		local row = new("TextButton", {
 			Parent = pgPlayers,
 			LayoutOrder = nextOrder(pgPlayers),
-			Size = UDim2.new(1, 0, 0, 46),
+			Size = UDim2.new(1, 0, 0, 56),
 			BackgroundColor3 = THEME.Row,
 			Text = "",
 			AutoButtonColor = false,
-		}, { corner(8), stroke(p == selectedPlayer and THEME.Red or THEME.RedDark, 1, p == selectedPlayer and 0 or 0.2) })
+		}, { corner(10) })
+		local st = stroke(THEME.RedDark, 1, 0.2)
+		st.Parent = row
 		local av = new("ImageLabel", {
 			Parent = row,
-			Position = UDim2.fromOffset(8, 5),
-			Size = UDim2.fromOffset(36, 36),
+			Position = UDim2.fromOffset(10, 8),
+			Size = UDim2.fromOffset(40, 40),
 			BackgroundColor3 = THEME.Input,
 			BorderSizePixel = 0,
 		}, { round() })
 		loadAvatar(av, p.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
 		label(row, p.DisplayName .. (p == player and " (você)" or ""), 14, THEME.Text, Enum.Font.GothamBold, {
-			Position = UDim2.fromOffset(52, 5),
-			Size = UDim2.new(1, -60, 0, 18),
+			Position = UDim2.fromOffset(60, 9),
+			Size = UDim2.new(1, -70, 0, 18),
 		})
-		label(row, "@" .. p.Name, 12, THEME.SubText, Enum.Font.Gotham, {
-			Position = UDim2.fromOffset(52, 23),
-			Size = UDim2.new(1, -60, 0, 16),
+		label(row, "@" .. p.Name, 13, THEME.SubText, Enum.Font.GothamMedium, {
+			Position = UDim2.fromOffset(60, 29),
+			Size = UDim2.new(1, -70, 0, 17),
 		})
 		ripple(row)
-		hover(row, "Row", "RowHover")
-		row.MouseButton1Click:Connect(function()
-			showProfile(p)
-			playersDirty = true
-			refreshPlayers()
+		rowStyle[p] = { row = row, stroke = st }
+		row.MouseEnter:Connect(function()
+			tween(row, 0.12, { BackgroundColor3 = THEME.RowHover })
+		end)
+		row.MouseLeave:Connect(function()
+			tween(row, 0.12, { BackgroundColor3 = (p == selectedPlayer) and THEME.RowHover or THEME.Row })
+		end)
+		-- Activated = toque/clique "de verdade" (não dispara se o dedo arrastou para rolar a lista)
+		row.Activated:Connect(function()
+			selectPlayer(selectedPlayer == p and nil or p)
 		end)
 		table.insert(playerRows, row)
 		addSearchable(pgPlayers, row, p.DisplayName .. " " .. p.Name, false, true)
 	end
 	if selectedPlayer and not stillThere then
-		showProfile(nil)
+		selectPlayer(nil)
 	end
+	styleRows()
 	applySearch()
 end
 
@@ -1763,7 +1850,7 @@ local swatchRow = new("Frame", {
 	Size = UDim2.new(1, 0, 0, 44),
 	BackgroundColor3 = THEME.Row,
 }, {
-	corner(8),
+	corner(10),
 	stroke(THEME.RedDark, 1, 0.2),
 	new("UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal,
@@ -1820,6 +1907,8 @@ addSection(pgInfo, "Sobre")
 addInfo(pgInfo, CONFIG.Name .. " " .. CONFIG.Version .. "\nMenu para uso no seu próprio jogo ou ambiente autorizado.")
 addSection(pgInfo, "Diagnóstico de salvamento")
 table.insert(Save.labels, addInfo(pgInfo, ""))
+addSection(pgInfo, "Teleporte")
+local infoTeleportLbl = addInfo(pgInfo, "Verificando...")
 
 -- CONFIG (salvar, carregar, código, padrões) --------------------------------
 local pgConfig = createTab("Config", "Config.", 7)
@@ -1850,7 +1939,7 @@ local codeRow = new("Frame", {
 	LayoutOrder = nextOrder(pgConfig),
 	Size = UDim2.new(1, 0, 0, 76),
 	BackgroundColor3 = THEME.Row,
-}, { corner(8), stroke(THEME.RedDark, 1, 0.2) })
+}, { corner(10), stroke(THEME.RedDark, 1, 0.2) })
 local codeBox = new("TextBox", {
 	Parent = codeRow,
 	Position = UDim2.fromOffset(8, 8),
@@ -2112,7 +2201,7 @@ local function setOpen(v)
 		tween(animScale, 0.4, { Scale = 1 }, Enum.EasingStyle.Back)
 		tween(window, 0.25, { GroupTransparency = 0 })
 		tween(glowStrokeInner, 0.3, { Transparency = 0.1 })
-		tween(glowStrokeOuter, 0.3, { Transparency = 0.8 })
+		tween(glowStrokeOuter, 0.3, { Transparency = 0.86 })
 		shadow.BackgroundTransparency = 1
 		tween(shadow, 0.3, { BackgroundTransparency = 0.55 })
 		tween(fabScale, 0.2, { Scale = 0.001 })
@@ -2183,44 +2272,71 @@ new("Frame", {
 	ZIndex = 1,
 }, { gradient(THEME.Black, THEME.SplashEnd, 90) })
 
+-- Logo "DVD": quica nas bordas da tela, por trás do texto e da barra.
+-- Posição em pixels da tela; só existe durante a abertura (a conexão é desligada ao terminar).
+local dvdLayer = new("Frame", {
+	Name = "DvdLayer",
+	Parent = splash,
+	Size = UDim2.fromScale(1, 1),
+	BackgroundTransparency = 1,
+	ClipsDescendants = true,
+	ZIndex = 2,
+})
+local vp0 = camera.ViewportSize
+local dvdSize = math.clamp(math.floor(math.min(vp0.X, vp0.Y) * 0.24), 64, 130)
+local splashLogo = createLogo(dvdLayer, dvdSize, UDim.new(0, math.floor(dvdSize * 0.18)), {})
+local logoScale = new("UIScale", { Parent = splashLogo, Scale = 0.5 })
+local dvd = {
+	x = math.random() * math.max(vp0.X - dvdSize, 1),
+	y = math.random() * math.max(vp0.Y - dvdSize, 1),
+	vx = ((math.random(2) == 1) and 1 or -1) * math.min(vp0.X, vp0.Y) * 0.42,
+	vy = ((math.random(2) == 1) and 1 or -1) * math.min(vp0.X, vp0.Y) * 0.33,
+}
+splashLogo.Position = UDim2.fromOffset(dvd.x, dvd.y)
+
+local dvdConn
+local function stopDvd()
+	if dvdConn then
+		dvdConn:Disconnect()
+		dvdConn = nil
+	end
+end
+dvdConn = RunService.RenderStepped:Connect(function(dt)
+	dt = math.min(dt, 0.05) -- evita saltos se o jogo travar por um instante
+	local vp = camera.ViewportSize
+	local maxX = math.max(vp.X - dvdSize, 0)
+	local maxY = math.max(vp.Y - dvdSize, 0)
+	dvd.x += dvd.vx * dt
+	dvd.y += dvd.vy * dt
+	if dvd.x <= 0 then
+		dvd.x, dvd.vx = 0, math.abs(dvd.vx)
+	elseif dvd.x >= maxX then
+		dvd.x, dvd.vx = maxX, -math.abs(dvd.vx)
+	end
+	if dvd.y <= 0 then
+		dvd.y, dvd.vy = 0, math.abs(dvd.vy)
+	elseif dvd.y >= maxY then
+		dvd.y, dvd.vy = maxY, -math.abs(dvd.vy)
+	end
+	splashLogo.Position = UDim2.fromOffset(dvd.x, dvd.y)
+end)
+splash.Destroying:Connect(stopDvd)
+
+-- Texto e barra de progresso (centro da tela, acima da logo)
 local splashInner = new("Frame", {
 	Parent = splash,
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
 	Size = UDim2.fromScale(1, 1),
 	BackgroundTransparency = 1,
-	ZIndex = 2,
+	ZIndex = 3,
 })
 local splashScale = new("UIScale", { Parent = splashInner })
-do
-	local vp = camera.ViewportSize
-	splashScale.Scale = math.clamp(math.min(vp.X / 520, vp.Y / 330), 0.5, 1.2)
-end
-
-local ring = new("Frame", {
-	Parent = splashInner,
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0.5, -70),
-	Size = UDim2.fromOffset(188, 188),
-	BackgroundTransparency = 1,
-}, { corner(32) })
-local ringStroke = stroke(THEME.Red, 3, 0.2)
-ringStroke.Parent = ring
-TweenService:Create(
-	ringStroke,
-	TweenInfo.new(1.1, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
-	{ Transparency = 0.8 }
-):Play()
-
-local splashLogo = createLogo(splashInner, 150, UDim.new(0, 24), {
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0.5, -70),
-})
-local logoScale = new("UIScale", { Parent = splashLogo, Scale = 0.5 })
+splashScale.Scale = math.clamp(math.min(vp0.X / 520, vp0.Y / 330), 0.5, 1.2)
 
 local splashTitle = label(splashInner, CONFIG.Name .. " " .. CONFIG.Version, 42, THEME.Base, Enum.Font.GothamBlack, {
 	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0.5, 50),
+	Position = UDim2.new(0.5, 0, 0.5, -14),
 	Size = UDim2.fromOffset(520, 56),
 	TextXAlignment = Enum.TextXAlignment.Center,
 	TextTransparency = 1,
@@ -2229,14 +2345,14 @@ gradient(THEME.TitleA, THEME.Red, 90).Parent = splashTitle
 
 local status = label(splashInner, "Carregando interface...", 14, THEME.SubText, Enum.Font.GothamBold, {
 	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0.5, 92),
+	Position = UDim2.new(0.5, 0, 0.5, 30),
 	Size = UDim2.fromOffset(320, 20),
 	TextXAlignment = Enum.TextXAlignment.Center,
 })
 local barBg = new("Frame", {
 	Parent = splashInner,
 	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0.5, 120),
+	Position = UDim2.new(0.5, 0, 0.5, 58),
 	Size = UDim2.fromOffset(260, 6),
 	BackgroundColor3 = THEME.RedDeep,
 	BorderSizePixel = 0,
@@ -2250,6 +2366,7 @@ local barFill = new("Frame", {
 
 -- Rede de segurança: a abertura nunca fica presa na tela
 task.delay(CONFIG.SplashTime + 14, function()
+	stopDvd()
 	if splash.Parent then
 		splash:Destroy()
 	end
@@ -2260,6 +2377,9 @@ task.delay(CONFIG.SplashTime + 14, function()
 end)
 
 Save.init()
+Teleport.init()
+infoTeleportLbl.Text = "Teleporte: " .. (Teleport.allowed and "permitido pelo servidor" or ("bloqueado (" .. Teleport.reason .. ")"))
+updateProfileActions()
 Save.refreshLabels()
 updateScale()
 selectTab("Inicio")
@@ -2292,6 +2412,7 @@ status.Text = "Pronto!"
 task.wait(0.3)
 tween(splash, 0.45, { GroupTransparency = 1 })
 task.wait(0.5)
+stopDvd()
 if splash.Parent then
 	splash:Destroy()
 end
