@@ -1562,7 +1562,7 @@ function Teleport.init()
 	end
 	Teleport.remote = Save.folder:FindFirstChild("Teleport")
 	if not Teleport.remote then
-		Teleport.reason = "o Script do servidor não tem o módulo de teleporte (use o da 4.0)"
+		Teleport.reason = "o Script do servidor não tem o remote 'Teleport' (precisa do Script de servidor da 5.0, com TELEPORT_CONFIG)"
 		return
 	end
 	local ok, allowed, reason = pcall(function()
@@ -1902,11 +1902,15 @@ ModuleAPI.register({
 	Desc = "Mostra a hora do seu dispositivo no canto da tela.",
 	Default = false,
 	Enable = function()
+		-- Posição calculada no momento de ligar: soma o recuo da barra do Roblox
+		-- (GuiService:GetGuiInset().Y) para não ficar atrás dela, como já faz
+		-- defaultPosition() e updateScale() em outros pontos deste arquivo.
+		local topInset = GuiService:GetGuiInset().Y
 		clockLabel = new("TextLabel", {
 			Name = "HyraClock",
 			Parent = gui,
 			AnchorPoint = Vector2.new(0, 0),
-			Position = UDim2.new(0, 12, 0, 10),
+			Position = UDim2.new(0, 12, 0, topInset + 10),
 			Size = UDim2.fromOffset(74, 26),
 			BackgroundColor3 = THEME.Black,
 			Text = os.date("%H:%M"),
