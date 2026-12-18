@@ -1,11 +1,11 @@
 --[[
-	HYRA HUB 5.1 - EDIÇÃO KING LEGACY
+	HYRA HUB 1.0
 	Tipo: LocalScript
 	Local: StarterPlayer > StarterPlayerScripts
 
 	Seções (Ctrl+F no "=== N."):
 	  === 1. SERVIÇOS
-	  === 2. CONFIGURAÇÃO (nome, tecla, ícones, tom do vermelho)
+	  === 2. CONFIGURAÇÃO E THEMEMANAGER (paletas, cores, ajustes)
 	  === 3. UTILIDADES (componentes de base, rastreador de ponteiro)
 	  === 4. ESTADO
 	  === 5. SALVAMENTO (cliente + diagnóstico)
@@ -13,17 +13,17 @@
 	  === 7. COMPONENTES (seção, texto, botão, alternar, controle deslizante, campo de texto)
 	  === 8. MÓDULOS (recursos ligáveis e desligáveis)
 	  === 9. ABAS (Início, Progressão, Ferramentas, Módulos, Aparência, Config, Info)
-	  === 10. LAYOUT, TEMA, ABRIR/FECHAR
+	  === 10. LAYOUT, APLICAÇÃO DO TEMA, ABRIR/FECHAR
 	  === 11. ABERTURA E INÍCIO
 
-	Removido nesta edição: aba Jogadores, aba Jogador (velocidade, pulo, gravidade,
-	pulo infinito, FOV) e teleporte a jogadores. Este menu não automatiza combate,
-	farm, movimento nem teleporte.
+	Tema: um único hub. Escolher uma paleta (RED, WHITE/GREEN, Crimson, Ruby, Scarlet,
+	Obsidian, Emerald) ou personalizar cores atualiza o menu inteiro na hora. Todos os
+	componentes pegam as cores de THEME pelo nome do papel (R("Accent"), R("Bg"), ...), e
+	ThemeManager.apply() recolore tudo o que foi registrado, sem comparar cores antigas.
 
-	SALVAMENTO: o DataStore existe só no servidor. Este arquivo apenas envia e recebe
-	valores pelos RemoteFunctions "Load" e "Save" dentro de ReplicatedStorage/HyraHubRemotes.
-	Sem o Script de servidor, o menu funciona na sessão e o código de configuração
-	(Config > Gerar / Aplicar) continua disponível.
+	SALVAMENTO: o DataStore existe só no servidor. Este arquivo envia e recebe valores pelos
+	RemoteFunctions "Load" e "Save" em ReplicatedStorage/HyraHubRemotes. Sem o Script de
+	servidor, as preferências valem só nesta sessão.
 ]]
 
 ----------------------------------------------------------------------
@@ -48,23 +48,19 @@ while not camera do
 end
 
 ----------------------------------------------------------------------
--- === 2. CONFIGURAÇÃO
+-- === 2. CONFIGURAÇÃO E THEMEMANAGER
 ----------------------------------------------------------------------
 local CONFIG = {
 	Name = "HYRA HUB",
-	Version = "5.1",
+	Version = "1.0",
 	Edition = "KING LEGACY",
 	ToggleKey = Enum.KeyCode.RightShift,
 	SplashTime = 2.2,
 	WindowHeight = 380,
 	WideWidth = 620, -- layout normal (barra lateral com nomes)
 	CompactWidth = 440, -- layout compacto (barra lateral só com ícones)
-	DefaultTone = 14, -- tom do vermelho Hyra (0 a 40), ver TONE_BASE_HUE
 	SaveMode = "server", -- "server" (permanente, precisa do Script de servidor) | "session"
 }
-
--- Tom 0 = vinho, tom 40 = coral. Todas as variações ficam na faixa do vermelho.
-local TONE_BASE_HUE = 340
 
 -- >>> IDs DOS ÍCONES: "rbxassetid://NUMERO". Vazio = símbolo de texto. <<<
 -- Se usar ID para Minimizar, também use ID para Expandir (o botão troca os dois).
@@ -85,8 +81,7 @@ local ICONS = {
 	Sucesso = "",
 }
 
--- Símbolos de texto usados quando não há ID (somente caracteres ASCII, para não
--- aparecer quadrado em fontes que não têm emoji).
+-- Símbolos de texto usados quando não há ID (ASCII, sem risco de quadrado).
 local FALLBACK_ICONS = {
 	Inicio = "I",
 	Progressao = "P",
@@ -103,57 +98,171 @@ local FALLBACK_ICONS = {
 	Sucesso = "+",
 }
 
--- Limites da aba Progressão
 local MAX_ITEMS = 40
 local MAX_ITEM_LEN = 80
 
-----------------------------------------------------------------------
--- Paleta: preto, cinza-escuro e variações de vermelho.
--- h é matiz em 0 a 1. Trocar o tom recolore o menu inteiro.
-----------------------------------------------------------------------
-local function hsv(h, s, v)
-	return Color3.fromHSV(h, s, v)
+-- Cor a partir de matiz em graus, saturação e valor (0 a 1)
+local function hsvDeg(h, s, v)
+	return Color3.fromHSV((h % 360) / 360, s, v)
+end
+local function rgb(r, g, b)
+	return Color3.fromRGB(r, g, b)
 end
 
-local function hueFromTone(tone)
-	return (TONE_BASE_HUE + tone) % 360
-end
+-- Papéis editáveis pelo jogador (chave da paleta, rótulo exibido)
+local THEME_ROLES = {
+	{ key = "Accent", label = "Principal" },
+	{ key = "Highlight", label = "Destaques" },
+	{ key = "Bg", label = "Fundo" },
+	{ key = "Panel", label = "Painéis" },
+	{ key = "Text", label = "Texto" },
+	{ key = "Border", label = "Bordas" },
+}
 
-local function buildPalette(hueDeg)
-	local h = (hueDeg % 360) / 360
-	return {
-		Black = Color3.fromRGB(8, 8, 10),
-		Panel = Color3.fromRGB(16, 16, 19),
-		Sidebar = Color3.fromRGB(12, 12, 14),
-		Row = Color3.fromRGB(24, 24, 28),
-		RowHover = Color3.fromRGB(34, 34, 40),
-		Input = Color3.fromRGB(11, 11, 14),
-		Border = Color3.fromRGB(48, 48, 55),
-		Off = Color3.fromRGB(50, 50, 56),
-		Text = Color3.fromRGB(245, 245, 247),
-		SubText = Color3.fromRGB(200, 200, 206),
-		Muted = Color3.fromRGB(130, 130, 138),
-		Red = hsv(h, 0.85, 0.92),
-		RedLight = hsv(h, 0.5, 1),
-		RedDark = hsv(h, 0.9, 0.55),
-		RedDeep = hsv(h, 0.9, 0.26),
+-- Chaves que recebem o ajuste de brilho
+local SURFACE_KEYS = { "Bg", "Panel", "Sidebar", "Row", "RowHover", "Input", "Border", "Off" }
+
+local PRESET_ORDER = { "RED", "WHITE", "CRIMSON", "RUBY", "SCARLET", "OBSIDIAN", "EMERALD" }
+local PRESETS = {}
+
+local function darkPreset(label, accent, extra)
+	local p = {
+		label = label,
+		light = false,
+		Bg = rgb(8, 8, 10),
+		Panel = rgb(18, 18, 21),
+		Sidebar = rgb(12, 12, 14),
+		Row = rgb(26, 26, 30),
+		RowHover = rgb(36, 36, 42),
+		Input = rgb(11, 11, 14),
+		Border = rgb(48, 48, 55),
+		Off = rgb(50, 50, 56),
+		Text = rgb(245, 245, 247),
+		SubText = rgb(200, 200, 206),
+		Muted = rgb(130, 130, 138),
+		OnAccent = rgb(255, 255, 255),
+		Accent = accent,
 	}
+	for k, v in pairs(extra or {}) do
+		p[k] = v
+	end
+	return p
 end
 
-local THEME = buildPalette(hueFromTone(CONFIG.DefaultTone))
+local function lightPreset(label, accent, extra)
+	local p = {
+		label = label,
+		light = true,
+		Bg = rgb(238, 241, 238),
+		Panel = rgb(255, 255, 255),
+		Sidebar = rgb(224, 231, 224),
+		Row = rgb(247, 249, 247),
+		RowHover = rgb(230, 237, 230),
+		Input = rgb(255, 255, 255),
+		Border = rgb(190, 202, 190),
+		Off = rgb(190, 200, 190),
+		Text = rgb(20, 28, 22),
+		SubText = rgb(52, 64, 55),
+		Muted = rgb(112, 124, 114),
+		OnAccent = rgb(255, 255, 255),
+		Accent = accent,
+	}
+	for k, v in pairs(extra or {}) do
+		p[k] = v
+	end
+	return p
+end
+
+PRESETS.RED = darkPreset("RED", hsvDeg(354, 0.85, 0.92))
+PRESETS.WHITE = lightPreset("WHITE/GREEN", hsvDeg(138, 0.72, 0.66))
+PRESETS.CRIMSON = darkPreset("Crimson", hsvDeg(348, 0.9, 0.85), {
+	Bg = rgb(10, 6, 8), Panel = rgb(22, 12, 16), Sidebar = rgb(16, 9, 12),
+	Row = rgb(32, 18, 23), RowHover = rgb(44, 24, 31), Border = rgb(70, 30, 40),
+})
+PRESETS.RUBY = darkPreset("Ruby", hsvDeg(340, 0.8, 0.8), {
+	Bg = rgb(12, 8, 10), Border = rgb(60, 36, 44),
+})
+PRESETS.SCARLET = darkPreset("Scarlet", hsvDeg(4, 0.9, 1))
+PRESETS.OBSIDIAN = darkPreset("Obsidian", rgb(170, 176, 188), {
+	Bg = rgb(6, 6, 7), Panel = rgb(20, 20, 23), Border = rgb(56, 58, 66), OnAccent = rgb(10, 10, 12),
+})
+PRESETS.EMERALD = darkPreset("Emerald", hsvDeg(150, 0.75, 0.8))
+
+local ThemeManager = {}
+ThemeManager.state = {
+	preset = "RED",
+	custom = {}, -- papel -> { h = 0..359, s = 0..100, v = 0..100 }
+	opacity = 100, -- opacidade do painel (70 a 100)
+	brightness = 0, -- ajuste de brilho das superfícies (-30 a 30)
+	glow = 100, -- intensidade dos destaques e brilhos (0 a 100)
+	anim = true, -- animação de abertura
+}
+
+local function customColor(c)
+	return Color3.fromHSV((c.h % 360) / 360, c.s / 100, c.v / 100)
+end
+
+-- Monta a paleta final: predefinição, cores personalizadas, brilho e derivados.
+function ThemeManager.build(st)
+	local base = PRESETS[st.preset] or PRESETS.RED
+	local p = {}
+	for k, v in pairs(base) do
+		p[k] = v
+	end
+	local c = st.custom or {}
+	for _, r in ipairs(THEME_ROLES) do
+		if c[r.key] then
+			p[r.key] = customColor(c[r.key])
+		end
+	end
+
+	-- Brilho ajusta só as superfícies, sem mexer no texto
+	if st.brightness ~= 0 then
+		local d = st.brightness / 100
+		for _, k in ipairs(SURFACE_KEYS) do
+			local h, s, v = p[k]:ToHSV()
+			p[k] = Color3.fromHSV(h, s, math.clamp(v + d, 0, 1))
+		end
+	end
+
+	-- Variações derivadas da cor principal (recalculadas quando ela muda)
+	local ah, as, av = p.Accent:ToHSV()
+	if p.light then
+		p.AccentLight = Color3.fromHSV(ah, as, math.max(av * 0.8, 0.3))
+		p.AccentDark = Color3.fromHSV(ah, as, av * 0.7)
+		p.AccentDeep = Color3.fromHSV(ah, as, av * 0.35)
+		p.Highlight = p.AccentDark
+	else
+		p.AccentLight = Color3.fromHSV(ah, as * 0.5, 1)
+		p.AccentDark = Color3.fromHSV(ah, as, av * 0.6)
+		p.AccentDeep = Color3.fromHSV(ah, as, av * 0.3)
+		p.Highlight = p.AccentLight
+	end
+	if c.Highlight then
+		p.Highlight = customColor(c.Highlight)
+	end
+	return p
+end
+
+local THEME = {}
+for k, v in pairs(ThemeManager.build(ThemeManager.state)) do
+	THEME[k] = v
+end
+
 local TOP_H = 44
 
 ----------------------------------------------------------------------
 -- === 3. UTILIDADES
 ----------------------------------------------------------------------
 
--- Marcador de cor por papel: R("Red") usa a cor atual da paleta e
--- fica registrado para ser recolorido quando o tom mudar.
+-- Marcador de papel de cor: R("Accent") usa a cor atual da paleta e fica registrado
+-- para ser recolorido quando o tema muda.
 local function R(role)
 	return { role = role }
 end
-local themed = {} -- { inst, prop, role } de tudo que usa cor da paleta
-local refreshers = {} -- funções que reaplicam o visual de estado após troca de tom
+local themed = {} -- { inst, prop, role }
+local refreshers = {} -- funções que reaplicam o estado visual após troca de tema
+local glowList = {} -- { inst, base } dos brilhos da janela
 
 local function new(className, props, children)
 	local inst = Instance.new(className)
@@ -208,6 +317,11 @@ local function stroke(role, thickness, transparency)
 	})
 end
 
+-- Transparência de um brilho conforme a intensidade escolhida (0 a 100)
+local function glowT(base)
+	return 1 - (1 - base) * (ThemeManager.state.glow / 100)
+end
+
 local function label(parent, text, size, role, font, extra)
 	local props = {
 		Parent = parent,
@@ -259,7 +373,6 @@ local function makeIcon(parent, key, size, role, extra)
 	return obj
 end
 
--- Troca o símbolo de um ícone já criado (usado pelo botão minimizar)
 local function setIconKey(obj, key)
 	if obj:IsA("ImageLabel") then
 		obj.Image = ICONS[key] or ""
@@ -306,7 +419,7 @@ local function ripple(button)
 			Position = UDim2.fromScale(px, py),
 			Size = UDim2.fromScale(0, 0),
 			SizeConstraint = Enum.SizeConstraint.RelativeXX,
-			BackgroundColor3 = R("Red"),
+			BackgroundColor3 = R("Accent"),
 			BackgroundTransparency = 0.6,
 			BorderSizePixel = 0,
 			ZIndex = 2,
@@ -397,7 +510,6 @@ local function cancelAllGestures()
 	end
 end
 
--- Mantém um elemento dentro da tela
 local function clampIntoView(target)
 	local vp = camera.ViewportSize
 	local pos, size = target.AbsolutePosition, target.AbsoluteSize
@@ -412,7 +524,6 @@ local function clampIntoView(target)
 	end
 end
 
--- Arrasto de janela ou botão. Retorna um estado com .moved
 local function makeDraggable(handle, target)
 	local state = { moved = false }
 	local startPos
@@ -439,7 +550,7 @@ local function makeDraggable(handle, target)
 	return state
 end
 
--- Logo: imagem (se houver ID) ou quadrado preto com "HY" vermelho
+-- Logo: imagem (se houver ID) ou quadrado preto com "HY" na cor principal
 local function createLogo(parent, size, radius, extra)
 	local frame = new("Frame", {
 		Parent = parent,
@@ -456,7 +567,7 @@ local function createLogo(parent, size, radius, extra)
 		new("ImageLabel", {
 			Parent = frame,
 			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = R("Black"),
+			BackgroundColor3 = R("Bg"),
 			BorderSizePixel = 0,
 			Image = ICONS.Logo,
 			ScaleType = Enum.ScaleType.Fit,
@@ -465,18 +576,18 @@ local function createLogo(parent, size, radius, extra)
 		new("Frame", {
 			Parent = frame,
 			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = R("Black"),
+			BackgroundColor3 = R("Bg"),
 			BorderSizePixel = 0,
 		}, {
 			new("UICorner", { CornerRadius = radius }),
-			stroke("Red", 2, 0.2),
+			stroke("Accent", 2, 0.2),
 			new("TextLabel", {
 				Size = UDim2.fromScale(1, 1),
 				BackgroundTransparency = 1,
 				Text = "HY",
 				Font = Enum.Font.GothamBlack,
 				TextScaled = true,
-				TextColor3 = R("Red"),
+				TextColor3 = R("Accent"),
 			}, {
 				new("UIPadding", {
 					PaddingTop = UDim.new(0.2, 0),
@@ -505,17 +616,15 @@ local registry = {} -- chave -> { Type, Set, Default, NoReset }
 local searchables = {} -- página -> { { frame, key, section, dyn } }
 local tabs = {}
 
--- funções definidas mais abaixo, usadas por callbacks
 local refreshHeartbeat
 local updateScale
-local scheduleTheme
 local selectTab
 
 ----------------------------------------------------------------------
 -- === 5. SALVAMENTO (cliente)
 -- Fluxo: componentes -> values -> Save.queue() -> (1,5 s) -> RemoteFunction "Save"
 --        -> Script do servidor -> DataStore. Ao entrar: Save.load().
--- Só chama de "permanente" quando o servidor realmente respondeu.
+-- "Permanente" só quando o servidor respondeu.
 ----------------------------------------------------------------------
 for _, name in ipairs({ "HyraHub", "KyraHub" }) do
 	local old = playerGui:FindFirstChild(name)
@@ -549,9 +658,9 @@ local function notify(text, kind)
 		Size = UDim2.fromOffset(290, 38),
 		BackgroundColor3 = R("Panel"),
 		ZIndex = 60,
-	}, { corner(9), stroke("Red", 1.5, 0.15) })
+	}, { corner(9), stroke("Accent", 1.5, 0.15) })
 	currentToast = toast
-	makeIcon(toast, kind or "Sucesso", 16, "RedLight", { Position = UDim2.fromOffset(10, 11), ZIndex = 61 })
+	makeIcon(toast, kind or "Sucesso", 16, "AccentLight", { Position = UDim2.fromOffset(10, 11), ZIndex = 61 })
 	label(toast, text, 13, "Text", Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(32, 0),
 		Size = UDim2.new(1, -40, 1, 0),
@@ -581,6 +690,7 @@ local Save = {
 
 function Save.diagText()
 	local lines = {
+		"Versão: " .. CONFIG.Name .. " " .. CONFIG.Version,
 		"Modo: " .. CONFIG.SaveMode,
 		"Permanente: " .. (Save.permanent and "SIM (servidor respondeu)" or "NÃO (somente nesta sessão)"),
 	}
@@ -734,7 +844,7 @@ local glowOuter = new("Frame", {
 	Size = UDim2.new(1, 8, 1, 8),
 	BackgroundTransparency = 1,
 }, { corner(15) })
-local glowStrokeOuter = stroke("Red", 4, 1)
+local glowStrokeOuter = stroke("Highlight", 4, 1)
 glowStrokeOuter.Parent = glowOuter
 
 local glowInner = new("Frame", {
@@ -743,8 +853,11 @@ local glowInner = new("Frame", {
 	Size = UDim2.fromScale(1, 1),
 	BackgroundTransparency = 1,
 }, { corner(12) })
-local glowStrokeInner = stroke("Red", 2, 1)
+local glowStrokeInner = stroke("Highlight", 2, 1)
 glowStrokeInner.Parent = glowInner
+
+table.insert(glowList, { inst = glowStrokeOuter, base = 0.86 })
+table.insert(glowList, { inst = glowStrokeInner, base = 0.1 })
 
 local window = new("CanvasGroup", {
 	Name = "Window",
@@ -765,12 +878,12 @@ local windowBg = new("Frame", {
 	ZIndex = 1,
 }, { corner(12) })
 
--- Cabeçalho: logo, título, versão, edição e botões
+-- Cabeçalho
 local topbar = new("Frame", {
 	Name = "TopBar",
 	Parent = window,
 	Size = UDim2.new(1, 0, 0, TOP_H),
-	BackgroundColor3 = R("Black"),
+	BackgroundColor3 = R("Bg"),
 	BorderSizePixel = 0,
 	Active = true,
 	ZIndex = 2,
@@ -780,7 +893,7 @@ new("Frame", {
 	AnchorPoint = Vector2.new(0, 1),
 	Position = UDim2.fromScale(0, 1),
 	Size = UDim2.new(1, 0, 0, 2),
-	BackgroundColor3 = R("Red"),
+	BackgroundColor3 = R("Accent"),
 	BorderSizePixel = 0,
 })
 
@@ -797,10 +910,10 @@ local versionBadge = new("Frame", {
 	AnchorPoint = Vector2.new(0, 0.5),
 	Position = UDim2.new(0, 156, 0.5, 0),
 	Size = UDim2.fromOffset(versionWidth, 18),
-	BackgroundColor3 = R("RedDeep"),
+	BackgroundColor3 = R("AccentDeep"),
 	BorderSizePixel = 0,
 }, { corner(5) })
-label(versionBadge, CONFIG.Version, 11, "Text", Enum.Font.GothamBlack, {
+label(versionBadge, CONFIG.Version, 11, "OnAccent", Enum.Font.GothamBlack, {
 	Size = UDim2.fromScale(1, 1),
 	TextXAlignment = Enum.TextXAlignment.Center,
 })
@@ -817,22 +930,22 @@ local function topButton(iconKey, xOffset)
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, xOffset, 0.5, 0),
 		Size = UDim2.fromOffset(30, 28),
-		BackgroundColor3 = R("RedDeep"),
+		BackgroundColor3 = R("AccentDeep"),
 		Text = "",
 		AutoButtonColor = false,
 	}, { corner(7) })
-	local icon = makeIcon(b, iconKey, 14, "Text", {
+	local icon = makeIcon(b, iconKey, 14, "OnAccent", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 	})
-	hover(b, "RedDeep", "Red")
+	hover(b, "AccentDeep", "Accent")
 	ripple(b)
 	return b, icon
 end
 local closeBtn = topButton("Fechar", -10)
 local minBtn, minIcon = topButton("Minimizar", -46)
 
--- Barra lateral: ícones e nomes, com indicador vermelho na aba ativa
+-- Barra lateral
 local sidebar = new("Frame", {
 	Name = "Sidebar",
 	Parent = window,
@@ -864,7 +977,7 @@ local keyHint = label(sidebar, "Tecla: " .. CONFIG.ToggleKey.Name, 10, "Muted", 
 	Size = UDim2.new(1, -20, 0, 16),
 })
 
--- Área de conteúdo: busca no topo e páginas abaixo dela
+-- Área de conteúdo: busca no topo e páginas abaixo
 local contentArea = new("Frame", {
 	Name = "Content",
 	Parent = window,
@@ -992,7 +1105,7 @@ local function createTab(id, title, order, iconKey)
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.new(0, 0, 0.5, 0),
 		Size = UDim2.fromOffset(3, 18),
-		BackgroundColor3 = R("Red"),
+		BackgroundColor3 = R("Accent"),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ZIndex = 3,
@@ -1012,7 +1125,7 @@ local function createTab(id, title, order, iconKey)
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ScrollBarThickness = 3,
-		ScrollBarImageColor3 = R("Red"),
+		ScrollBarImageColor3 = R("Accent"),
 		CanvasSize = UDim2.new(),
 		AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -1041,13 +1154,13 @@ local fpsOverlay = new("TextLabel", {
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, -12, 0, 10),
 	Size = UDim2.fromOffset(90, 26),
-	BackgroundColor3 = R("Black"),
+	BackgroundColor3 = R("Bg"),
 	Text = "FPS --",
 	TextColor3 = R("Text"),
 	Font = Enum.Font.GothamBlack,
 	TextSize = 14,
 	Visible = false,
-}, { corner(7), stroke("Red", 1.5, 0.1) })
+}, { corner(7), stroke("Accent", 1.5, 0.1) })
 
 ----------------------------------------------------------------------
 -- === 7. COMPONENTES
@@ -1063,7 +1176,7 @@ local function addSection(page, text)
 		Size = UDim2.new(1, 0, 0, 24),
 		BackgroundTransparency = 1,
 	})
-	label(f, string.upper(text), 11, "RedLight", Enum.Font.GothamBlack, { Size = UDim2.new(1, 0, 1, -3) })
+	label(f, string.upper(text), 11, "AccentLight", Enum.Font.GothamBlack, { Size = UDim2.new(1, 0, 1, -3) })
 	new("Frame", {
 		Parent = f,
 		Position = UDim2.new(0, 0, 1, -1),
@@ -1087,8 +1200,7 @@ local function addInfo(page, text)
 	return l
 end
 
--- Botão de ação: nome, descrição e botão vermelho à direita
--- Retorna o TextButton (para o chamador alterar texto, se precisar)
+-- Botão de ação. Retorna o TextButton.
 local function addButton(page, o)
 	local row = new("Frame", {
 		Parent = page,
@@ -1111,14 +1223,14 @@ local function addButton(page, o)
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -12, 0.5, 0),
 		Size = UDim2.fromOffset(104, 30),
-		BackgroundColor3 = R("RedDark"),
+		BackgroundColor3 = R("AccentDark"),
 		Text = o.Button or "Executar",
-		TextColor3 = R("Text"),
+		TextColor3 = R("OnAccent"),
 		Font = Enum.Font.GothamBold,
 		TextSize = 13,
 		AutoButtonColor = false,
 	}, { corner(7) })
-	hover(btn, "RedDark", "Red")
+	hover(btn, "AccentDark", "Accent")
 	ripple(btn)
 
 	btn.MouseButton1Down:Connect(function()
@@ -1138,8 +1250,7 @@ local function addButton(page, o)
 	return btn
 end
 
--- Interruptor ON/OFF.
--- mode: "init" (sem callback) | "load" | "user" | "reset". Callback recebe (valor, mode).
+-- Interruptor ON/OFF. mode: "init" | "load" | "user" | "reset". Callback(valor, mode).
 local function addToggle(page, o)
 	local row = new("TextButton", {
 		Parent = page,
@@ -1181,13 +1292,13 @@ local function addToggle(page, o)
 	local function set(v, mode)
 		state = v and true or false
 		values[o.Key] = state
-		tween(switch, 0.2, { BackgroundColor3 = state and THEME.Red or THEME.Off })
+		tween(switch, 0.2, { BackgroundColor3 = state and THEME.Accent or THEME.Off })
 		tween(knob, 0.2, {
 			Position = state and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3),
-			BackgroundColor3 = state and THEME.Text or THEME.Muted,
+			BackgroundColor3 = state and THEME.OnAccent or THEME.Muted,
 		})
 		tween(rowStroke, 0.2, {
-			Color = state and THEME.Red or THEME.Border,
+			Color = state and THEME.Accent or THEME.Border,
 			Transparency = state and 0 or 0.3,
 		})
 		if mode ~= "init" and o.Callback then
@@ -1214,8 +1325,9 @@ local function lockScroll(page, on)
 	page.ScrollingEnabled = not on
 end
 
--- Controle deslizante. Cada slider acompanha apenas o SEU dedo.
-local function addSlider(page, o)
+-- Controle deslizante reutilizável. Sem registro próprio: retorna (linha, set, get).
+-- Se o.Key existir, também grava em values.
+local function buildSlider(page, o)
 	local step = o.Step or 1
 	local suffix = o.Suffix or ""
 	local current = o.Default or o.Min
@@ -1231,7 +1343,7 @@ local function addSlider(page, o)
 		Position = UDim2.fromOffset(14, 8),
 		Size = UDim2.new(1, -110, 0, 18),
 	})
-	local valueLbl = label(row, "", 13, "RedLight", Enum.Font.GothamBlack, {
+	local valueLbl = label(row, "", 13, "AccentLight", Enum.Font.GothamBlack, {
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, -14, 0, 8),
 		Size = UDim2.fromOffset(90, 18),
@@ -1247,7 +1359,7 @@ local function addSlider(page, o)
 	local fill = new("Frame", {
 		Parent = track,
 		Size = UDim2.fromScale(0, 1),
-		BackgroundColor3 = R("Red"),
+		BackgroundColor3 = R("Accent"),
 		BorderSizePixel = 0,
 	}, { round() })
 	local knob = new("Frame", {
@@ -1257,7 +1369,7 @@ local function addSlider(page, o)
 		Size = UDim2.fromOffset(16, 16),
 		BackgroundColor3 = R("Text"),
 		ZIndex = 3,
-	}, { round(), stroke("Black", 2, 0) })
+	}, { round(), stroke("Bg", 2, 0) })
 	local hit = new("TextButton", {
 		Parent = track,
 		AnchorPoint = Vector2.new(0, 0.5),
@@ -1277,7 +1389,9 @@ local function addSlider(page, o)
 	local function set(v, mode)
 		local value = snap(v)
 		current = value
-		values[o.Key] = value
+		if o.Key then
+			values[o.Key] = value
+		end
 		local a = (value - o.Min) / (o.Max - o.Min)
 		fill.Size = UDim2.fromScale(a, 1)
 		knob.Position = UDim2.fromScale(a, 0.5)
@@ -1311,17 +1425,24 @@ local function addSlider(page, o)
 		end,
 	})
 
+	set(o.Default or o.Min, "init")
+	return row, set, function()
+		return current
+	end
+end
+
+-- Controle deslizante com chave salva (registro)
+local function addSlider(page, o)
+	local row, set, get = buildSlider(page, o)
 	registry[o.Key] = { Type = "number", Set = set, Default = o.Default or o.Min, NoReset = o.NoReset }
 	table.insert(refreshers, function()
-		set(current, "init")
+		set(get(), "init")
 	end)
-	set(o.Default or o.Min, "init")
 	addSearchable(page, row, o.Name, false)
 	return set
 end
 
 -- Campo de texto (uma linha ou várias). Salva ao sair do campo (FocusLost).
--- NoReset = true faz com que "Restaurar padrões" não apague o campo.
 local function addTextField(page, o)
 	local multi = o.Multi == true
 	local maxLen = o.MaxLen or 200
@@ -1381,13 +1502,9 @@ end
 
 ----------------------------------------------------------------------
 -- === 8. MÓDULOS
--- Recurso ligável e desligável: nome, descrição, verificação de requisito,
--- Enable/Disable. A aba Módulos é gerada a partir deste registro.
---
--- Exemplo:
+-- Recurso ligável e desligável. Exemplo:
 -- ModuleAPI.register({
---   Id = "meu_modulo", Name = "Meu módulo", Desc = "O que faz.",
---   Default = false,
+--   Id = "meu_modulo", Name = "Meu módulo", Desc = "O que faz.", Default = false,
 --   Requires = function() return true end,   -- ou return false, "motivo"
 --   Enable = function() ... end,
 --   Disable = function() ... end,            -- desfaça o que Enable fez
@@ -1461,7 +1578,7 @@ ModuleAPI.checkAvailability = checkAvailability
 ModuleAPI.list = ModuleRegistry
 ModuleAPI.byId = ModuleById
 
--- Relógio flutuante: hora do dispositivo no canto superior esquerdo
+-- Relógio flutuante
 local clockLabel, clockConn
 ModuleAPI.register({
 	Id = "clock",
@@ -1475,12 +1592,12 @@ ModuleAPI.register({
 			Parent = gui,
 			Position = UDim2.new(0, 12, 0, topInset + 10),
 			Size = UDim2.fromOffset(74, 26),
-			BackgroundColor3 = R("Black"),
+			BackgroundColor3 = R("Bg"),
 			Text = os.date("%H:%M"),
 			TextColor3 = R("Text"),
 			Font = Enum.Font.GothamBlack,
 			TextSize = 14,
-		}, { corner(7), stroke("Red", 1.5, 0.1) })
+		}, { corner(7), stroke("Accent", 1.5, 0.1) })
 		clockConn = RunService.Heartbeat:Connect(function()
 			if clockLabel and clockLabel.Parent then
 				clockLabel.Text = os.date("%H:%M")
@@ -1499,11 +1616,6 @@ ModuleAPI.register({
 	end,
 })
 
-local function getHumanoid()
-	local c = player.Character
-	return c and c:FindFirstChildOfClass("Humanoid")
-end
-
 ----------------------------------------------------------------------
 -- === 9. ABAS
 ----------------------------------------------------------------------
@@ -1516,17 +1628,17 @@ local card = new("Frame", {
 	LayoutOrder = nextOrder(pgHome),
 	Size = UDim2.new(1, 0, 0, 96),
 	BackgroundColor3 = R("Panel"),
-}, { corner(10), stroke("Red", 1, 0.3) })
+}, { corner(10), stroke("Accent", 1, 0.3) })
 createLogo(card, 72, UDim.new(0, 12), { Position = UDim2.fromOffset(12, 12) })
 label(card, "Bem-vindo, " .. player.DisplayName, 18, "Text", Enum.Font.GothamBlack, {
 	Position = UDim2.fromOffset(96, 18),
 	Size = UDim2.new(1, -106, 0, 24),
 })
-label(card, CONFIG.Name .. " " .. CONFIG.Version .. " · " .. CONFIG.Edition, 12, "RedLight", Enum.Font.GothamBold, {
+label(card, CONFIG.Name .. " " .. CONFIG.Version .. " · " .. CONFIG.Edition, 12, "AccentLight", Enum.Font.GothamBold, {
 	Position = UDim2.fromOffset(96, 44),
 	Size = UDim2.new(1, -106, 0, 18),
 })
-label(card, "Acompanhe sua progressão e ajuste o menu.", 12, "SubText", Enum.Font.GothamMedium, {
+label(card, "Use as abas para acompanhar progresso e ajustar o menu.", 12, "SubText", Enum.Font.GothamMedium, {
 	Position = UDim2.fromOffset(96, 64),
 	Size = UDim2.new(1, -106, 0, 16),
 })
@@ -1550,7 +1662,7 @@ local function statCard(title)
 		Position = UDim2.fromOffset(12, 8),
 		Size = UDim2.new(1, -24, 0, 14),
 	})
-	return label(c, "--", 22, "RedLight", Enum.Font.GothamBlack, {
+	return label(c, "--", 22, "AccentLight", Enum.Font.GothamBlack, {
 		Position = UDim2.fromOffset(12, 26),
 		Size = UDim2.new(1, -24, 0, 28),
 	})
@@ -1564,19 +1676,12 @@ addInfo(
 	pgHome,
 	"• Use a aba Progressão para registrar nível, quests e materiais.\n"
 		.. "• Em Ferramentas: FPS na tela e cronômetro.\n"
+		.. "• Em Aparência: paleta, cores e ajustes visuais.\n"
 		.. "• A busca no topo filtra a aba atual.\n"
-		.. "• Arraste o topo para mover o menu. \"-\" minimiza e \"X\" fecha.\n"
 		.. "• No PC: tecla " .. CONFIG.ToggleKey.Name .. "."
 )
 
-addSection(pgHome, "Sobre esta edição")
-addInfo(
-	pgHome,
-	"Ferramentas de organização e controle do menu. Esta edição não automatiza combate, farm, movimento nem teleporte."
-)
-
--- PROGRESSÃO ----------------------------------------------------------
--- Tudo é digitado por você. O script não lê nível, quests ou inventário do jogo.
+-- PROGRESSÃO (estrutura manual, sem leitura do jogo) ------------------
 local pgProg = createTab("Progressao", "Progressão", 2, "Progressao")
 
 addSection(pgProg, "Seus dados")
@@ -1617,14 +1722,14 @@ local addBtn = new("TextButton", {
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, 0, 0, 0),
 	Size = UDim2.fromOffset(88, 36),
-	BackgroundColor3 = R("RedDark"),
+	BackgroundColor3 = R("AccentDark"),
 	Text = "Adicionar",
-	TextColor3 = R("Text"),
+	TextColor3 = R("OnAccent"),
 	Font = Enum.Font.GothamBold,
 	TextSize = 13,
 	AutoButtonColor = false,
 }, { corner(7) })
-hover(addBtn, "RedDark", "Red")
+hover(addBtn, "AccentDark", "Accent")
 ripple(addBtn)
 
 local itemsHolder = new("Frame", {
@@ -1650,7 +1755,6 @@ local function encodeItems(list)
 	return HttpService:JSONEncode(list)
 end
 
--- Guarda a lista em values (vai para o salvamento e para o código de configuração)
 local function saveItems(silent)
 	values.prog_items = encodeItems(progItems)
 	if not silent then
@@ -1680,9 +1784,9 @@ local function renderChecklist()
 			Parent = row,
 			Position = UDim2.fromOffset(10, 9),
 			Size = UDim2.fromOffset(20, 20),
-			BackgroundColor3 = it.d and R("Red") or R("Input"),
+			BackgroundColor3 = it.d and R("Accent") or R("Input"),
 			Text = it.d and "x" or "",
-			TextColor3 = R("Text"),
+			TextColor3 = R("OnAccent"),
 			Font = Enum.Font.GothamBlack,
 			TextSize = 13,
 			AutoButtonColor = false,
@@ -1704,9 +1808,9 @@ local function renderChecklist()
 			AnchorPoint = Vector2.new(1, 0.5),
 			Position = UDim2.new(1, -8, 0.5, 0),
 			Size = UDim2.fromOffset(56, 24),
-			BackgroundColor3 = R("RedDeep"),
+			BackgroundColor3 = R("AccentDeep"),
 			Text = "Excluir",
-			TextColor3 = R("SubText"),
+			TextColor3 = R("OnAccent"),
 			Font = Enum.Font.GothamBold,
 			TextSize = 11,
 			AutoButtonColor = false,
@@ -1765,7 +1869,6 @@ addButton(pgProg, {
 	end,
 })
 
--- Apagar tudo exige dois toques (sem caixa de confirmação do Roblox)
 local clearArmed = false
 local clearBtn
 clearBtn = addButton(pgProg, {
@@ -1862,9 +1965,9 @@ local swToggle = new("TextButton", {
 	Parent = swRow,
 	Position = UDim2.fromOffset(14, 52),
 	Size = UDim2.fromOffset(120, 26),
-	BackgroundColor3 = R("RedDark"),
+	BackgroundColor3 = R("AccentDark"),
 	Text = "Iniciar",
-	TextColor3 = R("Text"),
+	TextColor3 = R("OnAccent"),
 	Font = Enum.Font.GothamBold,
 	TextSize = 13,
 	AutoButtonColor = false,
@@ -1880,7 +1983,7 @@ local swReset = new("TextButton", {
 	TextSize = 13,
 	AutoButtonColor = false,
 }, { corner(7), stroke("Border", 1, 0) })
-hover(swToggle, "RedDark", "Red")
+hover(swToggle, "AccentDark", "Accent")
 hover(swReset, "RowHover", "Off")
 addSearchable(pgTools, swRow, "cronometro tempo", false)
 
@@ -1965,86 +2068,187 @@ addInfo(
 	"Novos recursos entram pelo registro ModuleAPI.register (veja o exemplo na seção 8 do código). A aba se atualiza sozinha."
 )
 
--- APARÊNCIA -----------------------------------------------------------
+-- APARÊNCIA (tema completo) -------------------------------------------
 local pgLook = createTab("Aparencia", "Aparência", 5, "Aparencia")
-addSection(pgLook, "Cor do menu")
 
-local swatchRow = new("Frame", {
+addSection(pgLook, "Paleta")
+local presetGrid = new("Frame", {
 	Parent = pgLook,
 	LayoutOrder = nextOrder(pgLook),
-	Size = UDim2.new(1, 0, 0, 48),
-	BackgroundColor3 = R("Row"),
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1,
 }, {
-	corner(9),
-	stroke("Border", 1, 0.3),
-	new("UIListLayout", {
-		FillDirection = Enum.FillDirection.Horizontal,
-		VerticalAlignment = Enum.VerticalAlignment.Center,
-		Padding = UDim.new(0, 10),
+	new("UIGridLayout", {
+		CellSize = UDim2.new(0.5, -5, 0, 40),
+		CellPadding = UDim2.fromOffset(10, 8),
+		SortOrder = Enum.SortOrder.LayoutOrder,
 	}),
-	new("UIPadding", { PaddingLeft = UDim.new(0, 12) }),
 })
-addSearchable(pgLook, swatchRow, "cor tema vermelho", false)
-
--- Tons fixos (não mudam com o tema). Cada bolinha ajusta o tom.
-local PRESETS = { { "Vinho", 0 }, { "Rubi", 10 }, { "Hyra", 14 }, { "Escarlate", 22 }, { "Coral", 34 } }
-for _, p in ipairs(PRESETS) do
-	local sw2 = new("TextButton", {
-		Parent = swatchRow,
-		Size = UDim2.fromOffset(30, 30),
-		BackgroundColor3 = hsv(hueFromTone(p[2]) / 360, 0.85, 0.92),
+local presetMarks = {}
+for i, name in ipairs(PRESET_ORDER) do
+	local p = PRESETS[name]
+	local b = new("TextButton", {
+		Parent = presetGrid,
+		LayoutOrder = i,
+		BackgroundColor3 = R("Row"),
 		Text = "",
 		AutoButtonColor = false,
-	}, { round(), stroke("Text", 1, 0.6) })
-	sw2.MouseButton1Click:Connect(function()
-		registry.tone.Set(p[2], "user")
+	}, { corner(9) })
+	local mark = stroke("Accent", 2, 1)
+	mark.Parent = b
+	new("Frame", {
+		Parent = b,
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 10, 0.5, 0),
+		Size = UDim2.fromOffset(14, 14),
+		BackgroundColor3 = p.Accent,
+		BorderSizePixel = 0,
+	}, { round() })
+	label(b, p.label, 13, "Text", Enum.Font.GothamBold, {
+		Position = UDim2.fromOffset(32, 0),
+		Size = UDim2.new(1, -40, 1, 0),
+	})
+	ripple(b)
+	hover(b, "Row", "RowHover")
+	b.MouseButton1Click:Connect(function()
+		ThemeManager.selectPreset(name, "user")
 	end)
+	presetMarks[name] = mark
 end
 
-addSlider(pgLook, {
-	Key = "tone",
-	Name = "Tom do vermelho",
-	Min = 0,
-	Max = 40,
-	Default = CONFIG.DefaultTone,
-	Step = 1,
-	Callback = function(v)
-		scheduleTheme(v)
-	end,
+addSection(pgLook, "Cores personalizadas")
+local roleGrid = new("Frame", {
+	Parent = pgLook,
+	LayoutOrder = nextOrder(pgLook),
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1,
+}, {
+	new("UIGridLayout", {
+		CellSize = UDim2.new(1 / 3, -6, 0, 32),
+		CellPadding = UDim2.fromOffset(8, 8),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}),
 })
+local editRole = THEME_ROLES[1]
+local roleMarks = {}
+local ed = {} -- controles dos sliders de cor: ed.h, ed.s, ed.v = { set, get }
+
+local function syncEditor()
+	local h, s, v = THEME[editRole.key]:ToHSV()
+	ed.h.set(math.floor(h * 359 + 0.5), "init")
+	ed.s.set(math.floor(s * 100 + 0.5), "init")
+	ed.v.set(math.floor(v * 100 + 0.5), "init")
+end
+
+local function refreshRoleMarks()
+	for key, mark in pairs(roleMarks) do
+		mark.Transparency = (key == editRole.key) and 0 or 1
+	end
+end
+
+for i, r in ipairs(THEME_ROLES) do
+	local b = new("TextButton", {
+		Parent = roleGrid,
+		LayoutOrder = i,
+		BackgroundColor3 = R("Row"),
+		Text = r.label,
+		TextColor3 = R("Text"),
+		Font = Enum.Font.GothamBold,
+		TextSize = 12,
+		AutoButtonColor = false,
+	}, { corner(8) })
+	local mark = stroke("Accent", 1.5, 1)
+	mark.Parent = b
+	hover(b, "Row", "RowHover")
+	b.MouseButton1Click:Connect(function()
+		editRole = r
+		refreshRoleMarks()
+		syncEditor()
+	end)
+	roleMarks[r.key] = mark
+end
+
+local function editCommit(mode)
+	ThemeManager.state.custom[editRole.key] = {
+		h = ed.h.get(),
+		s = ed.s.get(),
+		v = ed.v.get(),
+	}
+	ThemeManager.commit(mode, true)
+end
+
+local _, edHSet, edHGet = buildSlider(pgLook, {
+	Name = "Matiz", Min = 0, Max = 359, Default = 0, Step = 1,
+	Callback = function(_, mode) editCommit(mode) end,
+})
+ed.h = { set = edHSet, get = edHGet }
+local _, edSSet, edSGet = buildSlider(pgLook, {
+	Name = "Saturação", Min = 0, Max = 100, Default = 0, Step = 1, Suffix = "%",
+	Callback = function(_, mode) editCommit(mode) end,
+})
+ed.s = { set = edSSet, get = edSGet }
+local _, edVSet, edVGet = buildSlider(pgLook, {
+	Name = "Brilho da cor", Min = 0, Max = 100, Default = 0, Step = 1, Suffix = "%",
+	Callback = function(_, mode) editCommit(mode) end,
+})
+ed.v = { set = edVSet, get = edVGet }
+
 addButton(pgLook, {
-	Name = "Voltar ao padrão",
-	Desc = "Restaura o vermelho Hyra.",
-	Button = "Restaurar",
+	Name = "Limpar cor selecionada",
+	Desc = "Volta a cor da paleta atual para esse papel.",
+	Button = "Limpar",
 	Callback = function()
-		registry.tone.Set(CONFIG.DefaultTone, "user")
+		ThemeManager.state.custom[editRole.key] = nil
+		ThemeManager.commit("user")
 	end,
 })
 
-addSection(pgLook, "Janela")
+addSection(pgLook, "Ajustes visuais")
 addSlider(pgLook, {
-	Key = "uiscale",
-	Name = "Tamanho do menu",
-	Min = 70,
-	Max = 130,
-	Default = 100,
-	Step = 5,
-	Suffix = "%",
-	Callback = function(v)
-		userScale = v / 100
-		updateScale()
+	Key = "theme_opacity", Name = "Opacidade do painel", Min = 70, Max = 100, Default = 100, Step = 5, Suffix = "%",
+	Callback = function(v, mode)
+		ThemeManager.state.opacity = v
+		ThemeManager.commit(mode)
 	end,
 })
 addSlider(pgLook, {
-	Key = "uiopacity",
-	Name = "Opacidade do fundo",
-	Min = 70,
-	Max = 100,
-	Default = 100,
-	Step = 5,
-	Suffix = "%",
-	Callback = function(v)
-		windowBg.BackgroundTransparency = 1 - (v / 100)
+	Key = "theme_brightness", Name = "Brilho das superfícies", Min = -30, Max = 30, Default = 0, Step = 5,
+	Callback = function(v, mode)
+		ThemeManager.state.brightness = v
+		ThemeManager.commit(mode)
+	end,
+})
+addSlider(pgLook, {
+	Key = "theme_glow", Name = "Intensidade dos destaques", Min = 0, Max = 100, Default = 100, Step = 5, Suffix = "%",
+	Callback = function(v, mode)
+		ThemeManager.state.glow = v
+		ThemeManager.commit(mode)
+	end,
+})
+addToggle(pgLook, {
+	Key = "anim_on",
+	Name = "Animação de abertura",
+	Desc = "Desligue para abrir o menu direto.",
+	Default = true,
+	Callback = function(v, mode)
+		ThemeManager.state.anim = v
+		ThemeManager.commit(mode)
+	end,
+})
+addInfo(pgLook, "As mudanças aparecem na hora. A animação de abertura usa a paleta escolhida.")
+
+addSection(pgLook, "Restaurar")
+addButton(pgLook, {
+	Name = "Restaurar tema padrão",
+	Desc = "Volta à paleta RED e aos ajustes visuais.",
+	Button = "Restaurar",
+	Callback = function()
+		for _, k in ipairs({ "theme_preset", "theme_custom", "theme_opacity", "theme_brightness", "theme_glow", "anim_on" }) do
+			registry[k].Set(registry[k].Default, "user")
+		end
+		notify("Tema padrão restaurado", "Sucesso")
 	end,
 })
 
@@ -2139,7 +2343,7 @@ addButton(pgConfig, {
 addSection(pgConfig, "Padrões")
 addButton(pgConfig, {
 	Name = "Restaurar padrões",
-	Desc = "Volta as opções do menu ao padrão. Progressão não é apagada.",
+	Desc = "Volta as opções do menu e o tema ao padrão. A progressão não é apagada.",
 	Button = "Restaurar",
 	Callback = function()
 		for _, c in pairs(registry) do
@@ -2156,7 +2360,7 @@ local pgInfo = createTab("Info", "Info", 7, "Info")
 addSection(pgInfo, "Sobre")
 addInfo(
 	pgInfo,
-	CONFIG.Name .. " " .. CONFIG.Version .. " · " .. CONFIG.Edition
+	CONFIG.Name .. " " .. CONFIG.Version
 		.. "\nMenu organizador para jogos próprios, de teste ou ambientes autorizados. Não executa automação de combate, farm, movimento ou teleporte."
 )
 addSection(pgInfo, "Atalhos")
@@ -2165,7 +2369,7 @@ addSection(pgInfo, "Diagnóstico de salvamento")
 table.insert(Save.labels, addInfo(pgInfo, ""))
 
 ----------------------------------------------------------------------
--- === 10. LAYOUT, TEMA, ABRIR/FECHAR
+-- === 10. LAYOUT, APLICAÇÃO DO TEMA, ABRIR/FECHAR
 ----------------------------------------------------------------------
 local function applyLayout(compact)
 	compactLayout = compact
@@ -2201,18 +2405,24 @@ updateScale = function()
 end
 camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
 
--- Troca de tom: recolore tudo que foi criado com R(papel) e reaplica os estados.
-local function applyTheme(tone)
-	local pal = buildPalette(hueFromTone(tone))
-	for k, v in pairs(pal) do
+-- Aplica o tema inteiro: paleta, transparência, brilhos e estados visuais.
+-- Não compara cores antigas: cada objeto foi registrado com seu papel.
+function ThemeManager.apply()
+	for k, v in pairs(ThemeManager.build(ThemeManager.state)) do
 		THEME[k] = v
 	end
 	for i = #themed, 1, -1 do
 		local e = themed[i]
-		if not e.inst:IsDescendantOf(gui) then
-			table.remove(themed, i)
-		else
+		if e.inst:IsDescendantOf(gui) then
 			e.inst[e.prop] = THEME[e.role]
+		else
+			table.remove(themed, i)
+		end
+	end
+	windowBg.BackgroundTransparency = 1 - ThemeManager.state.opacity / 100
+	if opened then
+		for _, g in ipairs(glowList) do
+			g.inst.Transparency = glowT(g.base)
 		end
 	end
 	for _, fn in ipairs(refreshers) do
@@ -2220,17 +2430,84 @@ local function applyTheme(tone)
 	end
 end
 
-local themeTone, themePending = CONFIG.DefaultTone, false
-scheduleTheme = function(t)
-	themeTone = t
-	if themePending then
+-- Grava o estado do tema em values (vai para o salvamento e para o código)
+function ThemeManager.saveValues()
+	local st = ThemeManager.state
+	values.theme_preset = st.preset
+	values.theme_custom = next(st.custom) and HttpService:JSONEncode(st.custom) or "{}"
+	values.theme_opacity = st.opacity
+	values.theme_brightness = st.brightness
+	values.theme_glow = st.glow
+	values.anim_on = st.anim
+end
+
+-- Ponto único de mudança: grava, aplica e sincroniza a interface do editor.
+-- fromEditor = true evita reposicionar os sliders que o próprio jogador está arrastando.
+function ThemeManager.commit(mode, fromEditor)
+	ThemeManager.saveValues()
+	ThemeManager.apply()
+	if not fromEditor then
+		syncEditor()
+	end
+	refreshRoleMarks()
+	for name, mark in pairs(presetMarks) do
+		mark.Transparency = (name == ThemeManager.state.preset) and 0 or 1
+	end
+	if mode == "user" then
+		Save.queue()
+	end
+end
+
+-- Trocar de paleta limpa as cores personalizadas
+function ThemeManager.selectPreset(name, mode)
+	if not PRESETS[name] then
 		return
 	end
-	themePending = true
-	task.delay(0.06, function()
-		themePending = false
-		applyTheme(themeTone)
-	end)
+	ThemeManager.state.preset = name
+	ThemeManager.state.custom = {}
+	ThemeManager.commit(mode)
+end
+
+registry.theme_preset = {
+	Type = "string",
+	Default = "RED",
+	Set = function(v, mode)
+		if PRESETS[v] then
+			ThemeManager.state.preset = v
+		end
+		ThemeManager.commit(mode)
+	end,
+}
+registry.theme_custom = {
+	Type = "string",
+	Default = "{}",
+	Set = function(v, mode)
+		local ok, data = pcall(function()
+			return HttpService:JSONDecode(v)
+		end)
+		local clean = {}
+		if ok and typeof(data) == "table" then
+			for _, r in ipairs(THEME_ROLES) do
+				local c = data[r.key]
+				if typeof(c) == "table" and tonumber(c.h) and tonumber(c.s) and tonumber(c.v) then
+					clean[r.key] = {
+						h = tonumber(c.h) % 360,
+						s = math.clamp(tonumber(c.s), 0, 100),
+						v = math.clamp(tonumber(c.v), 0, 100),
+					}
+				end
+			end
+		end
+		ThemeManager.state.custom = clean
+		ThemeManager.commit(mode)
+	end,
+}
+
+-- Inicializa a interface do tema com o estado atual
+syncEditor()
+refreshRoleMarks()
+for name, mark in pairs(presetMarks) do
+	mark.Transparency = (name == ThemeManager.state.preset) and 0 or 1
 end
 
 makeDraggable(topbar, scaler)
@@ -2251,12 +2528,12 @@ local fab = new("TextButton", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.new(0, 42, 0.5, 0),
 	Size = UDim2.fromOffset(56, 56),
-	BackgroundColor3 = R("Black"),
+	BackgroundColor3 = R("Bg"),
 	Text = "",
 	AutoButtonColor = false,
 	Visible = false,
 	ZIndex = 20,
-}, { round(), stroke("Red", 2.5, 0) })
+}, { round(), stroke("Accent", 2.5, 0) })
 local fabScale = new("UIScale", { Parent = fab, Scale = 0.001 })
 createLogo(fab, 46, UDim.new(1, 0), { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
 local fabGlow = new("Frame", {
@@ -2266,7 +2543,7 @@ local fabGlow = new("Frame", {
 	Size = UDim2.new(1, 10, 1, 10),
 	BackgroundTransparency = 1,
 }, { round() })
-local fabGlowStroke = stroke("Red", 5, 0.6)
+local fabGlowStroke = stroke("Highlight", 5, 0.6)
 fabGlowStroke.Parent = fabGlow
 local fabPulse = TweenService:Create(
 	fabGlowStroke,
@@ -2275,7 +2552,7 @@ local fabPulse = TweenService:Create(
 )
 local fabDrag = makeDraggable(fab, fab)
 
--- Loop de FPS/Ping: roda só com o menu aberto OU com o FPS na tela ligado
+-- Loop de FPS e ping: roda com o menu aberto OU com o FPS na tela ligado
 local hbConn
 local acc, frames = 0, 0
 local function getPing()
@@ -2327,8 +2604,8 @@ local function setOpen(v)
 		glowStrokeOuter.Transparency = 1
 		tween(animScale, 0.4, { Scale = 1 }, Enum.EasingStyle.Back)
 		tween(window, 0.25, { GroupTransparency = 0 })
-		tween(glowStrokeInner, 0.3, { Transparency = 0.1 })
-		tween(glowStrokeOuter, 0.3, { Transparency = 0.86 })
+		tween(glowStrokeInner, 0.3, { Transparency = glowT(0.1) })
+		tween(glowStrokeOuter, 0.3, { Transparency = glowT(0.86) })
 		shadow.BackgroundTransparency = 1
 		tween(shadow, 0.3, { BackgroundTransparency = 0.55 })
 		tween(fabScale, 0.2, { Scale = 0.001 })
@@ -2378,18 +2655,19 @@ end)
 
 ----------------------------------------------------------------------
 -- === 11. ABERTURA E INÍCIO
+-- A abertura ainda usa o efeito anterior; a Fase 2 a substitui pela
+-- animação Matrix, que usa a paleta atual.
 ----------------------------------------------------------------------
 local splash = new("CanvasGroup", {
 	Name = "Splash",
 	Parent = gui,
 	Size = UDim2.fromScale(1, 1),
-	BackgroundColor3 = R("Black"),
+	BackgroundColor3 = R("Bg"),
 	BorderSizePixel = 0,
 	ZIndex = 100,
 	Active = true,
 })
 
--- Logo "DVD": quica nas bordas da tela, por trás do texto e da barra.
 local dvdLayer = new("Frame", {
 	Name = "DvdLayer",
 	Parent = splash,
@@ -2438,7 +2716,6 @@ dvdConn = RunService.RenderStepped:Connect(function(dt)
 end)
 splash.Destroying:Connect(stopDvd)
 
--- Texto e barra de progresso (centro da tela)
 local splashInner = new("Frame", {
 	Parent = splash,
 	AnchorPoint = Vector2.new(0.5, 0.5),
@@ -2469,17 +2746,16 @@ local barBg = new("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.new(0.5, 0, 0.5, 58),
 	Size = UDim2.fromOffset(260, 6),
-	BackgroundColor3 = R("RedDeep"),
+	BackgroundColor3 = R("AccentDeep"),
 	BorderSizePixel = 0,
-}, { round(), stroke("RedDark", 1, 0.2) })
+}, { round(), stroke("AccentDark", 1, 0.2) })
 local barFill = new("Frame", {
 	Parent = barBg,
 	Size = UDim2.fromScale(0, 1),
-	BackgroundColor3 = R("Red"),
+	BackgroundColor3 = R("Accent"),
 	BorderSizePixel = 0,
 }, { round() })
 
--- Rede de segurança: a abertura nunca fica presa na tela
 task.delay(CONFIG.SplashTime + 14, function()
 	stopDvd()
 	if splash.Parent then
