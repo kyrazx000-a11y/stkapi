@@ -12,9 +12,10 @@
 	  === 6. JANELA BASE (GUI raiz, topo, barra lateral, conteúdo)
 	  === 7. COMPONENTES (seção, texto, botão, alternar, controle deslizante, campo de texto)
 	  === 8. MÓDULOS (recursos ligáveis e desligáveis)
-	  === 9. ABAS (Início, Progressão, Ferramentas, Módulos, Aparência, Config, Info)
+	  === 9. ABAS (Início, Progressão, Chefes e Eventos, Itens e Equip., Frutas e Locais,
+	             Utilidades, Módulos, Aparência, Config, Info)
 	  === 10. LAYOUT, APLICAÇÃO DO TEMA, ABRIR/FECHAR
-	  === 11. ABERTURA E INÍCIO
+	  === 11. ABERTURA (Matrix/terminal) E INICIALIZAÇÃO
 
 	Tema: um único hub. Escolher uma paleta (RED, WHITE/GREEN, Crimson, Ruby, Scarlet,
 	Obsidian, Emerald) ou personalizar cores atualiza o menu inteiro na hora. Todos os
@@ -38,6 +39,7 @@ local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService = game:GetService("HttpService")
 local Stats = game:GetService("Stats")
+local MarketplaceService = game:GetService("MarketplaceService")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -53,21 +55,34 @@ end
 local CONFIG = {
 	Name = "HYRA HUB",
 	Version = "1.0",
-	Edition = "KING LEGACY",
+	Edition = "UNIVERSAL",
 	ToggleKey = Enum.KeyCode.RightShift,
-	SplashTime = 2.2,
+	SplashTime = 2.6,
 	WindowHeight = 380,
 	WideWidth = 620, -- layout normal (barra lateral com nomes)
 	CompactWidth = 440, -- layout compacto (barra lateral só com ícones)
 	SaveMode = "server", -- "server" (permanente, precisa do Script de servidor) | "session"
+	-- Criador mostrado na abertura. UserId (número) carrega o avatar oficial do Roblox;
+	-- Avatar ("rbxassetid://ID") usa uma imagem sua. 0 / vazio = sem avatar (usa marcador).
+	Creator = { Name = "zyKyrazx", UserId = 0, Avatar = "" },
+	-- true = a logo enviada é a versão BRANCA (o tema a recolore); false = usa as cores da imagem.
+	LogoTint = true,
+	-- UniverseId das experiências que VOCÊ verificou e autorizou. Vazio por padrão:
+	-- o hub abre em qualquer experiência, mas só como interface (sem integrações de gameplay).
+	AuthorizedUniverseIds = {},
 }
 
--- >>> IDs DOS ÍCONES: "rbxassetid://NUMERO". Vazio = símbolo de texto. <<<
--- Se usar ID para Minimizar, também use ID para Expandir (o botão troca os dois).
+-- >>> IDs DOS ÍCONES (opcional): "rbxassetid://NUMERO" dos PNGs brancos de assets/icons_png.
+-- Vazio = o ícone é desenhado pelo próprio script (ICON_SHAPES), já na cor do tema.
+-- Logo: use o PNG BRANCO (assets/logo/logo_hyra_white_*.png) com CONFIG.LogoTint = true.
+-- Se usar ID para Minimizar, use também para Expandir (o botão troca os dois).
 local ICONS = {
 	Logo = "",
 	Inicio = "",
 	Progressao = "",
+	Bosses = "",
+	Items = "",
+	Fruits = "",
 	Ferramentas = "",
 	Modulos = "",
 	Aparencia = "",
@@ -81,21 +96,25 @@ local ICONS = {
 	Sucesso = "",
 }
 
--- Símbolos de texto usados quando não há ID (ASCII, sem risco de quadrado).
-local FALLBACK_ICONS = {
-	Inicio = "I",
-	Progressao = "P",
-	Ferramentas = "F",
-	Modulos = "M",
-	Aparencia = "A",
-	Config = "C",
-	Info = "i",
-	Fechar = "X",
-	Minimizar = "-",
-	Expandir = "+",
-	Aviso = "!",
-	Erro = "X",
-	Sucesso = "+",
+-- Formas dos ícones numa grade de 64x64 (traço 5, pontas arredondadas).
+-- "pl" = linha ou polilinha, "ci" = círculo (cx, cy, r), "rc" = retângulo (x, y, larg, alt, raio), "dt" = ponto.
+local ICON_SHAPES = {
+	Inicio = { {"pl", 10, 32, 32, 12, 54, 32}, {"pl", 16, 28, 16, 52, 48, 52, 48, 28}, {"pl", 27, 52, 27, 38, 37, 38, 37, 52} },
+	Progressao = { {"rc", 10, 38, 12, 14, 2}, {"rc", 26, 28, 12, 24, 2}, {"rc", 42, 16, 12, 36, 2} },
+	Bosses = { {"pl", 10, 46, 10, 22, 22, 34, 32, 16, 42, 34, 54, 22, 54, 46, 10, 46} },
+	Items = { {"pl", 20, 14, 44, 14, 56, 28, 32, 54, 8, 28, 20, 14}, {"pl", 8, 28, 56, 28}, {"pl", 26, 28, 32, 54, 38, 28} },
+	Fruits = { {"pl", 32, 56, 24, 37.5, 22.2, 36, 20.6, 34.2, 19.4, 32.1, 18.6, 29.9, 18.1, 27.6, 18, 25.3, 18.3, 22.9, 19.1, 20.7, 20.1, 18.6, 21.5, 16.7, 23.3, 15.1, 25.2, 13.8, 27.4, 12.8, 29.6, 12.2, 32, 12, 34.4, 12.2, 36.6, 12.8, 38.8, 13.8, 40.7, 15.1, 42.5, 16.7, 43.9, 18.6, 44.9, 20.7, 45.7, 22.9, 46, 25.3, 45.9, 27.6, 45.4, 29.9, 44.6, 32.1, 43.4, 34.2, 41.8, 36, 40, 37.5, 32, 56}, {"ci", 32, 26, 5} },
+	Ferramentas = { {"ci", 32, 36, 18}, {"pl", 32, 36, 32, 25}, {"pl", 32, 36, 40, 40}, {"pl", 26, 9, 38, 9}, {"pl", 32, 9, 32, 18} },
+	Modulos = { {"rc", 10, 10, 18, 18, 4}, {"rc", 36, 10, 18, 18, 4}, {"rc", 10, 36, 18, 18, 4}, {"rc", 36, 36, 18, 18, 4} },
+	Aparencia = { {"pl", 32, 8, 45.5, 29.5, 46.4, 31, 47, 32.5, 47.5, 34.2, 47.9, 35.8, 48, 37.5, 48, 39.2, 47.7, 40.9, 47.3, 42.6, 46.8, 44.2, 46, 45.7, 45.1, 47.2, 44.1, 48.5, 42.9, 49.7, 41.6, 50.8, 40.1, 51.8, 38.6, 52.6, 37, 53.2, 35.4, 53.6, 33.7, 53.9, 32, 54, 30.3, 53.9, 28.6, 53.6, 27, 53.2, 25.4, 52.6, 23.9, 51.8, 22.4, 50.8, 21.1, 49.7, 19.9, 48.5, 18.9, 47.2, 18, 45.7, 17.2, 44.2, 16.7, 42.6, 16.3, 40.9, 16, 39.2, 16, 37.5, 16.1, 35.8, 16.5, 34.2, 17, 32.5, 17.6, 31, 18.5, 29.5, 32, 8} },
+	Config = { {"ci", 32, 32, 14}, {"pl", 46, 32, 55, 32}, {"pl", 41.9, 41.9, 48.3, 48.3}, {"pl", 32, 46, 32, 55}, {"pl", 22.1, 41.9, 15.7, 48.3}, {"pl", 18, 32, 9, 32}, {"pl", 22.1, 22.1, 15.7, 15.7}, {"pl", 32, 18, 32, 9}, {"pl", 41.9, 22.1, 48.3, 15.7}, {"ci", 32, 32, 5} },
+	Info = { {"ci", 32, 32, 22}, {"pl", 32, 30, 32, 44}, {"dt", 32, 21} },
+	Fechar = { {"pl", 16, 16, 48, 48}, {"pl", 48, 16, 16, 48} },
+	Minimizar = { {"pl", 14, 32, 50, 32} },
+	Expandir = { {"pl", 14, 32, 50, 32}, {"pl", 32, 14, 32, 50} },
+	Aviso = { {"pl", 32, 10, 56, 52, 8, 52, 32, 10}, {"pl", 32, 24, 32, 38}, {"dt", 32, 45} },
+	Erro = { {"ci", 32, 32, 22}, {"pl", 24, 24, 40, 40}, {"pl", 40, 24, 24, 40} },
+	Sucesso = { {"ci", 32, 32, 22}, {"pl", 21, 33, 29, 41, 44, 25} },
 }
 
 local MAX_ITEMS = 40
@@ -117,6 +136,10 @@ local THEME_ROLES = {
 	{ key = "Panel", label = "Painéis" },
 	{ key = "Text", label = "Texto" },
 	{ key = "Border", label = "Bordas" },
+	{ key = "Header", label = "Cabeçalho" },
+	{ key = "Button", label = "Botões" },
+	{ key = "Control", label = "Controles" },
+	{ key = "Icon", label = "Ícones" },
 }
 
 -- Chaves que recebem o ajuste de brilho
@@ -241,6 +264,13 @@ function ThemeManager.build(st)
 	if c.Highlight then
 		p.Highlight = customColor(c.Highlight)
 	end
+	-- Papéis com padrão derivado (cada um pode ser personalizado individualmente)
+	p.Header = p.Header or p.Bg
+	p.Button = p.Button or p.AccentDark
+	p.Control = p.Control or p.Accent
+	p.Icon = p.Icon or p.SubText
+	local bh, bs, bv = p.Button:ToHSV()
+	p.ButtonHover = Color3.fromHSV(bh, bs, math.clamp(p.light and (bv * 0.85) or (bv * 1.25 + 0.05), 0, 1))
 	return p
 end
 
@@ -250,6 +280,50 @@ for k, v in pairs(ThemeManager.build(ThemeManager.state)) do
 end
 
 local TOP_H = 44
+
+-- Identificação da experiência atual. Nunca bloqueia o hub: apenas informa e decide
+-- quais módulos são compatíveis. Não há IDs de jogos de terceiros neste arquivo.
+local Experience = {
+	placeId = game.PlaceId,
+	universeId = game.GameId,
+	name = nil,
+	listeners = {}, -- funções chamadas quando o nome da experiência fica disponível
+}
+
+function Experience.isAuthorized()
+	for _, id in ipairs(CONFIG.AuthorizedUniverseIds) do
+		if id == Experience.universeId then
+			return true
+		end
+	end
+	return false
+end
+
+function Experience.statusText()
+	if Experience.universeId == 0 then
+		return "experiência não identificada (ambiente local ou não publicado): modo universal"
+	elseif Experience.isAuthorized() then
+		return "experiência autorizada: integrações específicas permitidas"
+	end
+	return "modo universal: somente interface, sem integrações de gameplay"
+end
+
+function Experience.detect()
+	local ok, info = pcall(function()
+		return MarketplaceService:GetProductInfo(game.PlaceId)
+	end)
+	if ok and type(info) == "table" and type(info.Name) == "string" and info.Name ~= "" then
+		Experience.name = info.Name
+	else
+		local okName, n = pcall(function()
+			return game.Name
+		end)
+		Experience.name = (okName and type(n) == "string" and n ~= "") and n or "Experiência desconhecida"
+	end
+	for _, fn in ipairs(Experience.listeners) do
+		pcall(fn)
+	end
+end
 
 ----------------------------------------------------------------------
 -- === 3. UTILIDADES
@@ -342,6 +416,87 @@ local function label(parent, text, size, role, font, extra)
 	return new("TextLabel", props)
 end
 
+-- Ícones: usa o PNG (ICONS[chave]) se houver ID; senão desenha a forma de ICON_SHAPES com Frames.
+local Icons = { parts = setmetatable({}, { __mode = "k" }) }
+
+function Icons.draw(box, key, size, role)
+	local parts = {}
+	Icons.parts[box] = parts
+	local shapes = ICON_SHAPES[key]
+	if not shapes then
+		return
+	end
+	local k = size / 64
+	local w = math.max(1.5, 5 * k)
+	local function line(x1, y1, x2, y2)
+		local dx, dy = (x2 - x1) * k, (y2 - y1) * k
+		local f = new("Frame", {
+			Parent = box,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromOffset((x1 + x2) / 2 * k, (y1 + y2) / 2 * k),
+			Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + w, w),
+			Rotation = math.deg(math.atan2(dy, dx)),
+			BackgroundColor3 = R(role),
+			BorderSizePixel = 0,
+		}, { round() })
+		table.insert(parts, { inst = f, prop = "BackgroundColor3" })
+	end
+	for _, sh in ipairs(shapes) do
+		local kind = sh[1]
+		if kind == "pl" then
+			for i = 2, #sh - 3, 2 do
+				line(sh[i], sh[i + 1], sh[i + 2], sh[i + 3])
+			end
+		elseif kind == "ci" then
+			local d = math.max(2 * sh[4] * k - w, 2)
+			local c = new("Frame", {
+				Parent = box,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromOffset(sh[2] * k, sh[3] * k),
+				Size = UDim2.fromOffset(d, d),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+			}, { round() })
+			local s = stroke(role, w, 0)
+			s.Parent = c
+			table.insert(parts, { inst = s, prop = "Color" })
+		elseif kind == "rc" then
+			local r = new("Frame", {
+				Parent = box,
+				Position = UDim2.fromOffset(sh[2] * k + w / 2, sh[3] * k + w / 2),
+				Size = UDim2.fromOffset(math.max(sh[4] * k - w, 2), math.max(sh[5] * k - w, 2)),
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+			}, { corner(math.max(sh[6] * k, 0)) })
+			local s = stroke(role, w, 0)
+			s.Parent = r
+			table.insert(parts, { inst = s, prop = "Color" })
+		elseif kind == "dt" then
+			local d = w * 1.1
+			local f = new("Frame", {
+				Parent = box,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromOffset(sh[2] * k, sh[3] * k),
+				Size = UDim2.fromOffset(d, d),
+				BackgroundColor3 = R(role),
+				BorderSizePixel = 0,
+			}, { round() })
+			table.insert(parts, { inst = f, prop = "BackgroundColor3" })
+		end
+	end
+end
+
+-- Pinta o ícone (imagem ou formas) com uma cor
+function Icons.tint(obj, color)
+	if obj:IsA("ImageLabel") then
+		obj.ImageColor3 = color
+	else
+		for _, e in ipairs(Icons.parts[obj] or {}) do
+			e.inst[e.prop] = color
+		end
+	end
+end
+
 local function makeIcon(parent, key, size, role, extra)
 	local id = ICONS[key]
 	local obj
@@ -355,15 +510,15 @@ local function makeIcon(parent, key, size, role, extra)
 			ScaleType = Enum.ScaleType.Fit,
 		})
 	else
-		obj = new("TextLabel", {
+		obj = new("Frame", {
 			Parent = parent,
 			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
 			Size = UDim2.fromOffset(size, size),
-			Text = FALLBACK_ICONS[key] or "•",
-			TextSize = math.floor(size * 0.8),
-			Font = Enum.Font.GothamBlack,
-			TextColor3 = R(role or "Text"),
 		})
+		obj:SetAttribute("IconSize", size)
+		obj:SetAttribute("IconRole", role or "Text")
+		Icons.draw(obj, key, size, role or "Text")
 	end
 	if extra then
 		for k, v in pairs(extra) do
@@ -376,8 +531,11 @@ end
 local function setIconKey(obj, key)
 	if obj:IsA("ImageLabel") then
 		obj.Image = ICONS[key] or ""
-	elseif obj:IsA("TextLabel") then
-		obj.Text = FALLBACK_ICONS[key] or ""
+	else
+		for _, c in ipairs(obj:GetChildren()) do
+			c:Destroy()
+		end
+		Icons.draw(obj, key, obj:GetAttribute("IconSize") or 16, obj:GetAttribute("IconRole") or "Text")
 	end
 end
 
@@ -392,6 +550,12 @@ local function safe(fn, ...)
 	if not ok then
 		warn("[HYRA HUB] erro em callback: " .. tostring(err))
 	end
+end
+
+local function trimText(s)
+	s = string.gsub(s, "^%s+", "")
+	s = string.gsub(s, "%s+$", "")
+	return s
 end
 
 local function hover(btn, normalKey, overKey)
@@ -550,8 +714,8 @@ local function makeDraggable(handle, target)
 	return state
 end
 
--- Logo: imagem (se houver ID) ou quadrado preto com "HY" na cor principal
-local function createLogo(parent, size, radius, extra)
+-- Logo: usa a imagem (ICONS.Logo) quando houver ID; senão desenha um símbolo interno de 8 pétalas.
+local function createLogo(parent, size, _, extra)
 	local frame = new("Frame", {
 		Parent = parent,
 		Size = UDim2.fromOffset(size, size),
@@ -567,36 +731,24 @@ local function createLogo(parent, size, radius, extra)
 		new("ImageLabel", {
 			Parent = frame,
 			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = R("Bg"),
-			BorderSizePixel = 0,
+			BackgroundTransparency = 1,
 			Image = ICONS.Logo,
+			ImageColor3 = CONFIG.LogoTint and R("Accent") or Color3.new(1, 1, 1),
 			ScaleType = Enum.ScaleType.Fit,
-		}, { new("UICorner", { CornerRadius = radius }) })
-	else
-		new("Frame", {
-			Parent = frame,
-			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = R("Bg"),
-			BorderSizePixel = 0,
-		}, {
-			new("UICorner", { CornerRadius = radius }),
-			stroke("Accent", 2, 0.2),
-			new("TextLabel", {
-				Size = UDim2.fromScale(1, 1),
-				BackgroundTransparency = 1,
-				Text = "HY",
-				Font = Enum.Font.GothamBlack,
-				TextScaled = true,
-				TextColor3 = R("Accent"),
-			}, {
-				new("UIPadding", {
-					PaddingTop = UDim.new(0.2, 0),
-					PaddingBottom = UDim.new(0.2, 0),
-					PaddingLeft = UDim.new(0.12, 0),
-					PaddingRight = UDim.new(0.12, 0),
-				}),
-			}),
 		})
+	else
+		for i = 0, 7 do
+			local th = math.rad(-90 + 45 * i)
+			new("Frame", {
+				Parent = frame,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromOffset(size / 2 + math.cos(th) * size * 0.33, size / 2 + math.sin(th) * size * 0.33),
+				Size = UDim2.fromOffset(size * 0.36, size * 0.13),
+				Rotation = -90 + 45 * i + 30,
+				BackgroundColor3 = R("Accent"),
+				BorderSizePixel = 0,
+			}, { round() })
+		end
 	end
 	return frame
 end
@@ -619,6 +771,10 @@ local tabs = {}
 local refreshHeartbeat
 local updateScale
 local selectTab
+-- Ponte para a aba Aparência (evita locais de nível superior extras; limite do Luau: 200)
+local AP = {}
+-- Ponte entre abas (cartões do Início, estatísticas e rastreadores)
+local Trk = {}
 
 ----------------------------------------------------------------------
 -- === 5. SALVAMENTO (cliente)
@@ -714,6 +870,7 @@ function Save.refreshLabels()
 end
 
 function Save.init()
+	Save.inited = true
 	if CONFIG.SaveMode ~= "server" then
 		Save.note = "modo sessão: sem Script de servidor, nada é gravado entre sessões"
 		return
@@ -883,7 +1040,7 @@ local topbar = new("Frame", {
 	Name = "TopBar",
 	Parent = window,
 	Size = UDim2.new(1, 0, 0, TOP_H),
-	BackgroundColor3 = R("Bg"),
+	BackgroundColor3 = R("Header"),
 	BorderSizePixel = 0,
 	Active = true,
 	ZIndex = 2,
@@ -923,6 +1080,13 @@ local editionLbl = label(topbar, CONFIG.Edition, 10, "Muted", Enum.Font.GothamBo
 	Position = UDim2.new(0, 156 + versionWidth + 8, 0.5, 0),
 	Size = UDim2.fromOffset(120, 14),
 })
+-- O rótulo mostra o nome da experiência atual assim que ela é identificada
+table.insert(Experience.listeners, function()
+	local n = Experience.name
+	if n and n ~= "" then
+		editionLbl.Text = string.upper(string.sub(n, 1, 22))
+	end
+end)
 
 local function topButton(iconKey, xOffset)
 	local b = new("TextButton", {
@@ -930,7 +1094,7 @@ local function topButton(iconKey, xOffset)
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, xOffset, 0.5, 0),
 		Size = UDim2.fromOffset(30, 28),
-		BackgroundColor3 = R("AccentDeep"),
+		BackgroundColor3 = R("Button"),
 		Text = "",
 		AutoButtonColor = false,
 	}, { corner(7) })
@@ -938,7 +1102,7 @@ local function topButton(iconKey, xOffset)
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 	})
-	hover(b, "AccentDeep", "Accent")
+	hover(b, "Button", "ButtonHover")
 	ripple(b)
 	return b, icon
 end
@@ -963,10 +1127,16 @@ new("Frame", {
 	BackgroundColor3 = R("Border"),
 	BorderSizePixel = 0,
 })
-local tabList = new("Frame", {
+local tabList = new("ScrollingFrame", {
 	Parent = sidebar,
 	Size = UDim2.new(1, 0, 1, -30),
 	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 2,
+	ScrollBarImageColor3 = R("Accent"),
+	CanvasSize = UDim2.new(),
+	AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	ScrollingDirection = Enum.ScrollingDirection.Y,
 }, {
 	new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }),
 	new("UIPadding", { PaddingTop = UDim.new(0, 10), PaddingLeft = UDim.new(0, 8), PaddingRight = UDim.new(0, 8) }),
@@ -1041,13 +1211,8 @@ local function styleTab(name, active, instant)
 	local dur = instant and 0 or 0.2
 	tween(t.bg, dur, { BackgroundTransparency = active and 0 or 1 })
 	tween(t.indicator, dur, { BackgroundTransparency = active and 0 or 1 })
-	local c = active and THEME.Text or THEME.SubText
-	if t.icon:IsA("ImageLabel") then
-		tween(t.icon, dur, { ImageColor3 = c })
-	else
-		tween(t.icon, dur, { TextColor3 = c })
-	end
-	tween(t.name, dur, { TextColor3 = c })
+	Icons.tint(t.icon, active and THEME.Text or THEME.Icon)
+	tween(t.name, dur, { TextColor3 = active and THEME.Text or THEME.SubText })
 end
 
 local function refreshTabStyles()
@@ -1110,7 +1275,7 @@ local function createTab(id, title, order, iconKey)
 		BorderSizePixel = 0,
 		ZIndex = 3,
 	}, { round() })
-	local icon = makeIcon(btn, iconKey, 18, "SubText", { Position = UDim2.fromOffset(12, 9), ZIndex = 3 })
+	local icon = makeIcon(btn, iconKey, 18, "Icon", { Position = UDim2.fromOffset(12, 9), ZIndex = 3 })
 	local nameLbl = label(btn, title, 13, "SubText", Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(40, 0),
 		Size = UDim2.new(1, -44, 1, 0),
@@ -1223,14 +1388,14 @@ local function addButton(page, o)
 		AnchorPoint = Vector2.new(1, 0.5),
 		Position = UDim2.new(1, -12, 0.5, 0),
 		Size = UDim2.fromOffset(104, 30),
-		BackgroundColor3 = R("AccentDark"),
+		BackgroundColor3 = R("Button"),
 		Text = o.Button or "Executar",
 		TextColor3 = R("OnAccent"),
 		Font = Enum.Font.GothamBold,
 		TextSize = 13,
 		AutoButtonColor = false,
 	}, { corner(7) })
-	hover(btn, "AccentDark", "Accent")
+	hover(btn, "Button", "ButtonHover")
 	ripple(btn)
 
 	btn.MouseButton1Down:Connect(function()
@@ -1292,7 +1457,7 @@ local function addToggle(page, o)
 	local function set(v, mode)
 		state = v and true or false
 		values[o.Key] = state
-		tween(switch, 0.2, { BackgroundColor3 = state and THEME.Accent or THEME.Off })
+		tween(switch, 0.2, { BackgroundColor3 = state and THEME.Control or THEME.Off })
 		tween(knob, 0.2, {
 			Position = state and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3),
 			BackgroundColor3 = state and THEME.OnAccent or THEME.Muted,
@@ -1359,7 +1524,7 @@ local function buildSlider(page, o)
 	local fill = new("Frame", {
 		Parent = track,
 		Size = UDim2.fromScale(0, 1),
-		BackgroundColor3 = R("Accent"),
+		BackgroundColor3 = R("Control"),
 		BorderSizePixel = 0,
 	}, { round() })
 	local knob = new("Frame", {
@@ -1489,6 +1654,9 @@ local function addTextField(page, o)
 		if (mode == "user" and changed) or (mode == "reset" and changed) then
 			Save.queue()
 		end
+		if Trk.onChange then
+			Trk.onChange()
+		end
 	end
 	box.FocusLost:Connect(function()
 		set(box.Text, "user")
@@ -1525,7 +1693,27 @@ function ModuleAPI.register(def)
 	return def
 end
 
+-- Campos opcionais de um módulo para limitar onde ele pode ligar:
+--   RequiresAuthorized = true  -> só em experiências listadas em CONFIG.AuthorizedUniverseIds
+--   UniverseIds = { ... }      -> só nessas experiências
 local function checkAvailability(def)
+	def.Available, def.Reason = true, nil
+	if def.RequiresAuthorized and not Experience.isAuthorized() then
+		def.Available, def.Reason = false, "exige experiência autorizada (veja Info)"
+		return false
+	end
+	if def.UniverseIds then
+		local match = false
+		for _, id in ipairs(def.UniverseIds) do
+			if id == Experience.universeId then
+				match = true
+			end
+		end
+		if not match then
+			def.Available, def.Reason = false, "projetado para outra experiência"
+			return false
+		end
+	end
 	if def.Requires then
 		local okCall, a, b = pcall(def.Requires)
 		if okCall then
@@ -1533,8 +1721,6 @@ local function checkAvailability(def)
 		else
 			def.Available, def.Reason = false, "erro ao verificar: " .. tostring(a)
 		end
-	else
-		def.Available, def.Reason = true, nil
 	end
 	return def.Available
 end
@@ -1571,6 +1757,9 @@ local function setModuleState(def, on, mode)
 	end
 	if mode == "user" then
 		Save.queue()
+	end
+	if Trk.onChange then
+		Trk.onChange()
 	end
 end
 ModuleAPI.setState = setModuleState
@@ -1621,28 +1810,68 @@ ModuleAPI.register({
 ----------------------------------------------------------------------
 
 -- INÍCIO --------------------------------------------------------------
+do -- bloco Início (locais isolados)
 local pgHome = createTab("Inicio", "Início", 1, "Inicio")
 
-local card = new("Frame", {
+local hero = new("Frame", {
 	Parent = pgHome,
 	LayoutOrder = nextOrder(pgHome),
-	Size = UDim2.new(1, 0, 0, 96),
+	Size = UDim2.new(1, 0, 0, 84),
 	BackgroundColor3 = R("Panel"),
 }, { corner(10), stroke("Accent", 1, 0.3) })
-createLogo(card, 72, UDim.new(0, 12), { Position = UDim2.fromOffset(12, 12) })
-label(card, "Bem-vindo, " .. player.DisplayName, 18, "Text", Enum.Font.GothamBlack, {
-	Position = UDim2.fromOffset(96, 18),
-	Size = UDim2.new(1, -106, 0, 24),
+createLogo(hero, 60, nil, { Position = UDim2.fromOffset(12, 12) })
+label(hero, CONFIG.Name .. " " .. CONFIG.Version, 18, "Text", Enum.Font.GothamBlack, {
+	Position = UDim2.fromOffset(84, 14),
+	Size = UDim2.new(1, -94, 0, 24),
 })
-label(card, CONFIG.Name .. " " .. CONFIG.Version .. " · " .. CONFIG.Edition, 12, "AccentLight", Enum.Font.GothamBold, {
-	Position = UDim2.fromOffset(96, 44),
-	Size = UDim2.new(1, -106, 0, 18),
+label(hero, "Bem-vindo, " .. player.DisplayName, 12, "AccentLight", Enum.Font.GothamBold, {
+	Position = UDim2.fromOffset(84, 40),
+	Size = UDim2.new(1, -94, 0, 16),
 })
-label(card, "Use as abas para acompanhar progresso e ajustar o menu.", 12, "SubText", Enum.Font.GothamMedium, {
-	Position = UDim2.fromOffset(96, 64),
-	Size = UDim2.new(1, -106, 0, 16),
+label(hero, "Criador: " .. CONFIG.Creator.Name, 12, "SubText", Enum.Font.GothamMedium, {
+	Position = UDim2.fromOffset(84, 58),
+	Size = UDim2.new(1, -94, 0, 16),
 })
-addSearchable(pgHome, card, "", true)
+addSearchable(pgHome, hero, "", true)
+
+-- Cartões de estado: só mostram o que foi informado ou o que o hub realmente sabe
+local grid = new("Frame", {
+	Parent = pgHome,
+	LayoutOrder = nextOrder(pgHome),
+	Size = UDim2.new(1, 0, 0, 0),
+	AutomaticSize = Enum.AutomaticSize.Y,
+	BackgroundTransparency = 1,
+}, {
+	new("UIGridLayout", {
+		CellSize = UDim2.new(0.5, -4, 0, 58),
+		CellPadding = UDim2.fromOffset(8, 8),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}),
+})
+addSearchable(pgHome, grid, "", true)
+
+local function infoCard(order, title)
+	local c = new("Frame", {
+		Parent = grid,
+		LayoutOrder = order,
+		BackgroundColor3 = R("Row"),
+	}, { corner(9), stroke("Border", 1, 0.3) })
+	label(c, title, 11, "Muted", Enum.Font.GothamBold, {
+		Position = UDim2.fromOffset(12, 8),
+		Size = UDim2.new(1, -24, 0, 14),
+	})
+	return label(c, "--", 14, "Text", Enum.Font.GothamBlack, {
+		Position = UDim2.fromOffset(12, 26),
+		Size = UDim2.new(1, -24, 0, 24),
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	})
+end
+local cPanel = infoCard(1, "ESTADO DO PAINEL")
+local cExp = infoCard(2, "EXPERIÊNCIA ATUAL")
+local cLevel = infoCard(3, "NÍVEL ATUAL")
+local cGoal = infoCard(4, "OBJETIVO ATUAL")
+local cProg = infoCard(5, "PROGRESSO REGISTRADO")
+local cGear = infoCard(6, "EQUIPAMENTO DESEJADO")
 
 local statsRow = new("Frame", {
 	Parent = pgHome,
@@ -1667,20 +1896,93 @@ local function statCard(title)
 		Size = UDim2.new(1, -24, 0, 28),
 	})
 end
-local fpsStat = statCard("FPS")
-local pingStat = statCard("PING (ms)")
-local playersStat = statCard("JOGADORES")
+Trk.stats = { fps = statCard("FPS"), ping = statCard("PING (ms)"), players = statCard("JOGADORES") }
 
 addSection(pgHome, "Atalhos")
-addInfo(
-	pgHome,
-	"• Use a aba Progressão para registrar nível, quests e materiais.\n"
-		.. "• Em Ferramentas: FPS na tela e cronômetro.\n"
-		.. "• Em Aparência: paleta, cores e ajustes visuais.\n"
-		.. "• A busca no topo filtra a aba atual.\n"
-		.. "• No PC: tecla " .. CONFIG.ToggleKey.Name .. "."
-)
+local shortcutRow = new("Frame", {
+	Parent = pgHome,
+	LayoutOrder = nextOrder(pgHome),
+	Size = UDim2.new(1, 0, 0, 38),
+	BackgroundTransparency = 1,
+}, { new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 8) }) })
+addSearchable(pgHome, shortcutRow, "", true)
+local function shortcut(title, tabId)
+	local b = new("TextButton", {
+		Parent = shortcutRow,
+		Size = UDim2.new(1 / 3, -6, 1, 0),
+		BackgroundColor3 = R("Button"),
+		Text = title,
+		TextColor3 = R("OnAccent"),
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		AutoButtonColor = false,
+	}, { corner(8) })
+	hover(b, "Button", "ButtonHover")
+	ripple(b)
+	b.MouseButton1Click:Connect(function()
+		selectTab(tabId)
+	end)
+end
+shortcut("Progressão", "Progressao")
+shortcut("Utilidades", "Ferramentas")
+shortcut("Aparência", "Aparencia")
 
+addSection(pgHome, "Compatibilidade e diagnóstico")
+local homeCompat = addInfo(pgHome, "")
+
+local function refreshHome()
+	local st = ThemeManager.state
+	local preset = PRESETS[st.preset]
+	cPanel.Text = "Ativo · " .. (preset and preset.label or st.preset)
+	cExp.Text = Experience.name or "identificando..."
+	local lvl = values.prog_level
+	cLevel.Text = (type(lvl) == "string" and lvl ~= "") and lvl or "não informado"
+	local goal = values.prog_next
+	cGoal.Text = (type(goal) == "string" and goal ~= "") and goal or "não informado"
+	local pd, pt = 0, 0
+	if Trk.prog_items then
+		pd, pt = Trk.prog_items.stats()
+	end
+	cProg.Text = (pt == 0) and "nenhum objetivo registrado" or (pd .. " de " .. pt .. " concluídos")
+	local gear = "não informado"
+	if Trk.trk_items then
+		local _, total, first = Trk.trk_items.stats()
+		if total > 0 then
+			gear = first and first.t or "tudo obtido"
+		end
+	end
+	cGear.Text = gear
+
+	local active, ready, blocked = 0, 0, {}
+	for _, def in ipairs(ModuleRegistry) do
+		ModuleAPI.checkAvailability(def)
+		if def.Enabled then
+			active += 1
+		end
+		if def.Available then
+			ready += 1
+		else
+			table.insert(blocked, def.Name .. " (" .. (def.Reason or "indisponível") .. ")")
+		end
+	end
+	local lines = {
+		"Experiência: " .. (Experience.name or "identificando...") .. " · universo " .. tostring(Experience.universeId),
+		"Compatibilidade: " .. Experience.statusText(),
+		"Módulos: " .. active .. " ativos, " .. ready .. " compatíveis, " .. #ModuleRegistry .. " registrados",
+		"Salvamento: " .. (Save.permanent and "servidor" or "somente nesta sessão"),
+	}
+	if #blocked > 0 then
+		table.insert(lines, "Indisponíveis: " .. table.concat(blocked, "; "))
+	end
+	homeCompat.Text = table.concat(lines, "\n")
+end
+Trk.onChange = refreshHome
+table.insert(Experience.listeners, refreshHome)
+tabs.Inicio.onShow = refreshHome
+refreshHome()
+end -- fim do bloco Início
+
+do -- bloco Progressão (locais isolados)
 -- PROGRESSÃO (estrutura manual, sem leitura do jogo) ------------------
 local pgProg = createTab("Progressao", "Progressão", 2, "Progressao")
 
@@ -1722,14 +2024,14 @@ local addBtn = new("TextButton", {
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, 0, 0, 0),
 	Size = UDim2.fromOffset(88, 36),
-	BackgroundColor3 = R("AccentDark"),
+	BackgroundColor3 = R("Button"),
 	Text = "Adicionar",
 	TextColor3 = R("OnAccent"),
 	Font = Enum.Font.GothamBold,
 	TextSize = 13,
 	AutoButtonColor = false,
 }, { corner(7) })
-hover(addBtn, "AccentDark", "Accent")
+hover(addBtn, "Button", "ButtonHover")
 ripple(addBtn)
 
 local itemsHolder = new("Frame", {
@@ -1741,12 +2043,17 @@ local itemsHolder = new("Frame", {
 }, { new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }) })
 
 local progItems = {} -- { { t = "texto", d = true/false } }
-
-local function trimText(s)
-	s = string.gsub(s, "^%s+", "")
-	s = string.gsub(s, "%s+$", "")
-	return s
-end
+Trk.prog_items = {
+	stats = function()
+		local d = 0
+		for _, it in ipairs(progItems) do
+			if it.d then
+				d += 1
+			end
+		end
+		return d, #progItems
+	end,
+}
 
 local function encodeItems(list)
 	if #list == 0 then
@@ -1825,6 +2132,9 @@ local function renderChecklist()
 		progSummary.Text = "Nenhum objetivo cadastrado."
 	else
 		progSummary.Text = "Concluídos: " .. done .. " de " .. total
+	end
+	if Trk.onChange then
+		Trk.onChange()
 	end
 end
 table.insert(refreshers, renderChecklist)
@@ -1927,8 +2237,292 @@ registry.prog_items = {
 values.prog_items = "[]"
 renderChecklist()
 
+end -- fim do bloco Progressão
+
+-- RASTREADORES MANUAIS (Chefes e Eventos, Itens e Equipamentos, Frutas e Locais) -----
+-- Listas preenchidas pelo jogador. O hub não traz nomes, requisitos nem locais do jogo:
+-- só registra o que você digita e salva junto com as demais preferências.
+do -- bloco rastreadores (locais isolados)
+local function buildTracker(cfg)
+	local page = createTab(cfg.Id, cfg.Title, cfg.Order, cfg.Icon)
+	local cats = cfg.Cats
+	local list = {} -- { { t = texto, c = índice da categoria, d = marcado } }
+	local catIdx = 1
+	local render
+
+	addSection(page, cfg.Heading)
+	addInfo(page, cfg.Info)
+	local summary = addInfo(page, cfg.Empty)
+
+	local addRow = new("Frame", {
+		Parent = page,
+		LayoutOrder = nextOrder(page),
+		Size = UDim2.new(1, 0, 0, 36),
+		BackgroundTransparency = 1,
+	})
+	local catBtn = new("TextButton", {
+		Parent = addRow,
+		Size = UDim2.fromOffset(96, 36),
+		BackgroundColor3 = R("Row"),
+		Text = cats[1],
+		TextColor3 = R("Text"),
+		Font = Enum.Font.GothamBold,
+		TextSize = 12,
+		AutoButtonColor = false,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	}, { corner(7), stroke("Border", 1, 0) })
+	hover(catBtn, "Row", "RowHover")
+	ripple(catBtn)
+	local box = new("TextBox", {
+		Parent = addRow,
+		Position = UDim2.fromOffset(104, 0),
+		Size = UDim2.new(1, -192, 1, 0),
+		BackgroundColor3 = R("Input"),
+		Text = "",
+		PlaceholderText = cfg.Placeholder,
+		PlaceholderColor3 = R("Muted"),
+		TextColor3 = R("Text"),
+		Font = Enum.Font.GothamMedium,
+		TextSize = 13,
+		ClearTextOnFocus = false,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, {
+		corner(7),
+		stroke("Border", 1, 0),
+		new("UIPadding", { PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 8) }),
+	})
+	local addBtn = new("TextButton", {
+		Parent = addRow,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, 0, 0, 0),
+		Size = UDim2.fromOffset(80, 36),
+		BackgroundColor3 = R("Button"),
+		Text = "Adicionar",
+		TextColor3 = R("OnAccent"),
+		Font = Enum.Font.GothamBold,
+		TextSize = 13,
+		AutoButtonColor = false,
+	}, { corner(7) })
+	hover(addBtn, "Button", "ButtonHover")
+	ripple(addBtn)
+
+	local holder = new("Frame", {
+		Parent = page,
+		LayoutOrder = nextOrder(page),
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+	}, { new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }) })
+
+	local function encode()
+		if #list == 0 then
+			return "[]"
+		end
+		return HttpService:JSONEncode(list)
+	end
+
+	local function commit()
+		values[cfg.Key] = encode()
+		Save.queue()
+		render()
+		if Trk.onChange then
+			Trk.onChange()
+		end
+	end
+
+	render = function()
+		for _, c in ipairs(holder:GetChildren()) do
+			if not c:IsA("UIListLayout") then
+				c:Destroy()
+			end
+		end
+		local done = 0
+		for i, it in ipairs(list) do
+			if it.d then
+				done += 1
+			end
+			local row = new("Frame", {
+				Parent = holder,
+				LayoutOrder = i,
+				Size = UDim2.new(1, 0, 0, 38),
+				BackgroundColor3 = R("Row"),
+			}, { corner(8), stroke("Border", 1, 0.3) })
+			local chk = new("TextButton", {
+				Parent = row,
+				Position = UDim2.fromOffset(10, 9),
+				Size = UDim2.fromOffset(20, 20),
+				BackgroundColor3 = it.d and R("Accent") or R("Input"),
+				Text = it.d and "x" or "",
+				TextColor3 = R("OnAccent"),
+				Font = Enum.Font.GothamBlack,
+				TextSize = 13,
+				AutoButtonColor = false,
+			}, { corner(5), stroke("Muted", 1, 0.2) })
+			chk.MouseButton1Click:Connect(function()
+				it.d = not it.d
+				commit()
+			end)
+			label(row, it.t, 13, it.d and "Muted" or "Text", Enum.Font.GothamMedium, {
+				Position = UDim2.fromOffset(40, 0),
+				Size = UDim2.new(1, -204, 1, 0),
+				TextTruncate = Enum.TextTruncate.AtEnd,
+			})
+			label(row, cats[it.c] or cats[1], 11, "Muted", Enum.Font.GothamBold, {
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -70, 0.5, 0),
+				Size = UDim2.fromOffset(90, 16),
+				TextXAlignment = Enum.TextXAlignment.Right,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+			})
+			local del = new("TextButton", {
+				Parent = row,
+				AnchorPoint = Vector2.new(1, 0.5),
+				Position = UDim2.new(1, -8, 0.5, 0),
+				Size = UDim2.fromOffset(56, 24),
+				BackgroundColor3 = R("AccentDeep"),
+				Text = "Excluir",
+				TextColor3 = R("OnAccent"),
+				Font = Enum.Font.GothamBold,
+				TextSize = 11,
+				AutoButtonColor = false,
+			}, { corner(6) })
+			del.MouseButton1Click:Connect(function()
+				table.remove(list, i)
+				commit()
+			end)
+		end
+		if #list == 0 then
+			summary.Text = cfg.Empty
+		else
+			summary.Text = cfg.DoneWord .. ": " .. done .. " de " .. #list
+		end
+	end
+	table.insert(refreshers, render)
+
+	catBtn.MouseButton1Click:Connect(function()
+		catIdx = catIdx % #cats + 1
+		catBtn.Text = cats[catIdx]
+	end)
+	local function add()
+		local text = string.sub(trimText(box.Text), 1, MAX_ITEM_LEN)
+		if text == "" then
+			notify("Digite o nome primeiro", "Aviso")
+			return
+		end
+		if #list >= MAX_ITEMS then
+			notify("Limite de " .. MAX_ITEMS .. " registros nesta lista", "Aviso")
+			return
+		end
+		table.insert(list, { t = text, c = catIdx, d = false })
+		box.Text = ""
+		commit()
+	end
+	addBtn.MouseButton1Click:Connect(add)
+	box.FocusLost:Connect(function(enterPressed)
+		if enterPressed then
+			add()
+		end
+	end)
+
+	addButton(page, {
+		Name = "Limpar marcados",
+		Desc = "Remove da lista o que já está marcado.",
+		Button = "Limpar",
+		Callback = function()
+			local kept = {}
+			for _, it in ipairs(list) do
+				if not it.d then
+					table.insert(kept, it)
+				end
+			end
+			list = kept
+			commit()
+			notify("Registros marcados removidos", "Sucesso")
+		end,
+	})
+
+	Trk[cfg.Key] = {
+		stats = function()
+			local done, first = 0, nil
+			for _, it in ipairs(list) do
+				if it.d then
+					done += 1
+				elseif not first then
+					first = it
+				end
+			end
+			return done, #list, first
+		end,
+	}
+	registry[cfg.Key] = {
+		Type = "string",
+		Default = "[]",
+		NoReset = true,
+		Set = function(v, mode)
+			local ok, data = pcall(function()
+				return HttpService:JSONDecode(v)
+			end)
+			local clean = {}
+			if ok and typeof(data) == "table" then
+				for _, it in ipairs(data) do
+					if typeof(it) == "table" and typeof(it.t) == "string" then
+						local c = tonumber(it.c) or 1
+						if c < 1 or c > #cats or c % 1 ~= 0 then
+							c = 1
+						end
+						table.insert(clean, { t = string.sub(it.t, 1, MAX_ITEM_LEN), c = c, d = it.d == true })
+						if #clean >= MAX_ITEMS then
+							break
+						end
+					end
+				end
+			end
+			list = clean
+			values[cfg.Key] = encode()
+			render()
+			if Trk.onChange then
+				Trk.onChange()
+			end
+			if mode == "user" then
+				Save.queue()
+			end
+		end,
+	}
+	values[cfg.Key] = "[]"
+	render()
+end
+
+buildTracker({
+	Id = "Chefes", Title = "Chefes e Eventos", Order = 3, Icon = "Bosses", Key = "trk_bosses",
+	Heading = "Chefes e eventos",
+	Info = "Registre os chefes e eventos que quer acompanhar, com área e requisitos no nome. O hub não traz dados do jogo: só guarda o que você digitar.",
+	Cats = { "Chefe", "Evento", "Outro" },
+	Placeholder = "Nome, área e requisitos",
+	Empty = "Nenhum chefe ou evento registrado.",
+	DoneWord = "Concluídos",
+})
+buildTracker({
+	Id = "Itens", Title = "Itens e Equip.", Order = 4, Icon = "Items", Key = "trk_items",
+	Heading = "Itens e equipamentos",
+	Info = "Monte sua lista de desejos e marque o que já obteve: frutas, espadas, estilos de luta, armas, materiais e maestrias.",
+	Cats = { "Fruta", "Espada", "Estilo", "Arma", "Material", "Maestria" },
+	Placeholder = "Nome do item ou objetivo",
+	Empty = "Nenhum item registrado.",
+	DoneWord = "Obtidos",
+})
+buildTracker({
+	Id = "Frutas", Title = "Frutas e Locais", Order = 5, Icon = "Fruits", Key = "trk_fruits",
+	Heading = "Frutas e localização",
+	Info = "Anote locais que você já conhece. Sem coordenadas verificadas e sem permissão para lê-las, o hub não mostra marcadores nem distâncias.",
+	Cats = { "Local", "Fruta", "Anotação" },
+	Placeholder = "Local conhecido ou anotação",
+	Empty = "Nenhuma anotação registrada.",
+	DoneWord = "Visitados",
+})
+end -- fim do bloco rastreadores
+
 -- FERRAMENTAS ---------------------------------------------------------
-local pgTools = createTab("Ferramentas", "Ferramentas", 3, "Ferramentas")
+local pgTools = createTab("Ferramentas", "Utilidades", 6, "Ferramentas")
 
 addSection(pgTools, "Tela")
 addToggle(pgTools, {
@@ -1965,7 +2559,7 @@ local swToggle = new("TextButton", {
 	Parent = swRow,
 	Position = UDim2.fromOffset(14, 52),
 	Size = UDim2.fromOffset(120, 26),
-	BackgroundColor3 = R("AccentDark"),
+	BackgroundColor3 = R("Button"),
 	Text = "Iniciar",
 	TextColor3 = R("OnAccent"),
 	Font = Enum.Font.GothamBold,
@@ -1983,7 +2577,7 @@ local swReset = new("TextButton", {
 	TextSize = 13,
 	AutoButtonColor = false,
 }, { corner(7), stroke("Border", 1, 0) })
-hover(swToggle, "AccentDark", "Accent")
+hover(swToggle, "Button", "ButtonHover")
 hover(swReset, "RowHover", "Off")
 addSearchable(pgTools, swRow, "cronometro tempo", false)
 
@@ -2035,7 +2629,7 @@ swReset.MouseButton1Click:Connect(function()
 end)
 
 -- MÓDULOS -------------------------------------------------------------
-local pgModules = createTab("Modulos", "Módulos", 4, "Modulos")
+local pgModules = createTab("Modulos", "Módulos", 7, "Modulos")
 addSection(pgModules, "Recursos")
 for _, def in ipairs(ModuleRegistry) do
 	checkAvailability(def)
@@ -2065,11 +2659,12 @@ end
 addSection(pgModules, "Adicionar módulos")
 addInfo(
 	pgModules,
-	"Novos recursos entram pelo registro ModuleAPI.register (veja o exemplo na seção 8 do código). A aba se atualiza sozinha."
+	"Novos recursos entram pelo registro ModuleAPI.register (exemplo na seção 8 do código). Um módulo pode exigir experiência autorizada (RequiresAuthorized) ou listar UniverseIds. Se não for compatível, a aba explica o motivo e o hub continua funcionando."
 )
 
+do -- bloco Aparência (locais isolados)
 -- APARÊNCIA (tema completo) -------------------------------------------
-local pgLook = createTab("Aparencia", "Aparência", 5, "Aparencia")
+local pgLook = createTab("Aparencia", "Aparência", 8, "Aparencia")
 
 addSection(pgLook, "Paleta")
 local presetGrid = new("Frame", {
@@ -2237,9 +2832,26 @@ addToggle(pgLook, {
 		ThemeManager.commit(mode)
 	end,
 })
+addSlider(pgLook, {
+	Key = "uiscale", Name = "Escala da interface", Min = 70, Max = 130, Default = 100, Step = 5, Suffix = "%",
+	Callback = function(v)
+		userScale = v / 100
+		updateScale()
+	end,
+})
 addInfo(pgLook, "As mudanças aparecem na hora. A animação de abertura usa a paleta escolhida.")
 
 addSection(pgLook, "Restaurar")
+addButton(pgLook, {
+	Name = "Restaurar cores da paleta",
+	Desc = "Remove as cores personalizadas e mantém a paleta atual.",
+	Button = "Restaurar",
+	Callback = function()
+		ThemeManager.state.custom = {}
+		ThemeManager.commit("user")
+		notify("Cores da paleta restauradas", "Sucesso")
+	end,
+})
 addButton(pgLook, {
 	Name = "Restaurar tema padrão",
 	Desc = "Volta à paleta RED e aos ajustes visuais.",
@@ -2252,8 +2864,13 @@ addButton(pgLook, {
 	end,
 })
 
+AP.syncEditor = syncEditor
+AP.refreshRoleMarks = refreshRoleMarks
+AP.presetMarks = presetMarks
+end -- fim do bloco Aparência
+
 -- CONFIG --------------------------------------------------------------
-local pgConfig = createTab("Config", "Config", 6, "Config")
+local pgConfig = createTab("Config", "Config", 9, "Config")
 addSection(pgConfig, "Salvamento no servidor")
 addButton(pgConfig, {
 	Name = "Salvar agora",
@@ -2328,15 +2945,21 @@ addButton(pgConfig, {
 			notify("Código inválido", "Erro")
 			return
 		end
-		local n = 0
+		local n, ignored = 0, 0
 		for key, v in pairs(data) do
 			local c = registry[key]
 			if c and typeof(v) == c.Type then
 				c.Set(v, "user")
 				n += 1
+			else
+				ignored += 1
 			end
 		end
-		notify(n .. " valores aplicados", n > 0 and "Sucesso" or "Aviso")
+		local msg = n .. " valores aplicados"
+		if ignored > 0 then
+			msg = msg .. ", " .. ignored .. " ignorados (chave ou tipo inválido)"
+		end
+		notify(msg, n > 0 and "Sucesso" or "Aviso")
 	end,
 })
 
@@ -2356,17 +2979,63 @@ addButton(pgConfig, {
 })
 
 -- INFO ----------------------------------------------------------------
-local pgInfo = createTab("Info", "Info", 7, "Info")
+do -- bloco Info (locais isolados)
+local pgInfo = createTab("Info", "Info", 10, "Info")
 addSection(pgInfo, "Sobre")
 addInfo(
 	pgInfo,
 	CONFIG.Name .. " " .. CONFIG.Version
-		.. "\nMenu organizador para jogos próprios, de teste ou ambientes autorizados. Não executa automação de combate, farm, movimento ou teleporte."
+		.. "\nCriador: " .. CONFIG.Creator.Name
+		.. "\nInterface universal para experiências Roblox próprias ou autorizadas. Não executa automação de combate, farm, movimento nem teleporte."
 )
-addSection(pgInfo, "Atalhos")
-addInfo(pgInfo, "Tecla do menu: " .. CONFIG.ToggleKey.Name .. ". No celular, use o botão com o logo.")
+addSection(pgInfo, "Compatibilidade")
+local compatLbl = addInfo(pgInfo, "")
 addSection(pgInfo, "Diagnóstico de salvamento")
 table.insert(Save.labels, addInfo(pgInfo, ""))
+addSection(pgInfo, "Assets")
+local assetLbl = addInfo(pgInfo, "")
+addSection(pgInfo, "Dependências")
+addInfo(
+	pgInfo,
+	"• Serviços do Roblox: Players, TweenService, UserInputService, RunService, GuiService, HttpService, MarketplaceService, ReplicatedStorage, Stats, Lighting.\n"
+		.. "• Opcional: ReplicatedStorage/HyraHubRemotes com as RemoteFunctions Load e Save (Script de servidor) para salvar entre sessões.\n"
+		.. "• Opcional: IDs de imagem em ICONS e CONFIG.Creator. Sem eles, o script desenha ícones e logo internamente."
+)
+addSection(pgInfo, "Créditos e licenças")
+addInfo(
+	pgInfo,
+	"• Logo: fornecida pelo criador (" .. CONFIG.Creator.Name .. ").\n"
+		.. "• Ícones: vetoriais originais criados para o Hyra Hub 1.0.\n"
+		.. "• Nenhum asset de terceiros é incluído."
+)
+
+local function refreshInfo()
+	compatLbl.Text = "Experiência: " .. (Experience.name or "identificando...")
+		.. "\nPlaceId: " .. tostring(Experience.placeId) .. " | UniverseId: " .. tostring(Experience.universeId)
+		.. "\n" .. Experience.statusText()
+	local withId, total = 0, 0
+	for key, id in pairs(ICONS) do
+		if key ~= "Logo" then
+			total += 1
+			if id ~= "" then
+				withId += 1
+			end
+		end
+	end
+	local avatar = "não configurado (marcador com iniciais)"
+	if CONFIG.Creator.Avatar ~= "" then
+		avatar = "imagem configurada"
+	elseif CONFIG.Creator.UserId ~= 0 then
+		avatar = "avatar do Roblox (UserId " .. CONFIG.Creator.UserId .. ")"
+	end
+	assetLbl.Text = "Logo: " .. (ICONS.Logo ~= "" and "imagem (ID configurado)" or "símbolo interno (ID não configurado)")
+		.. "\nÍcones: " .. withId .. " de " .. total .. " com ID; os demais são desenhados pelo script"
+		.. "\nAvatar do criador: " .. avatar
+end
+table.insert(Experience.listeners, refreshInfo)
+tabs.Info.onShow = refreshInfo
+refreshInfo()
+end -- fim do bloco Info
 
 ----------------------------------------------------------------------
 -- === 10. LAYOUT, APLICAÇÃO DO TEMA, ABRIR/FECHAR
@@ -2446,11 +3115,16 @@ end
 function ThemeManager.commit(mode, fromEditor)
 	ThemeManager.saveValues()
 	ThemeManager.apply()
-	if not fromEditor then
-		syncEditor()
+	if Trk.onChange then
+		Trk.onChange()
 	end
-	refreshRoleMarks()
-	for name, mark in pairs(presetMarks) do
+	if not fromEditor and AP.syncEditor then
+		AP.syncEditor()
+	end
+	if AP.refreshRoleMarks then
+		AP.refreshRoleMarks()
+	end
+	for name, mark in pairs(AP.presetMarks or {}) do
 		mark.Transparency = (name == ThemeManager.state.preset) and 0 or 1
 	end
 	if mode == "user" then
@@ -2504,9 +3178,9 @@ registry.theme_custom = {
 }
 
 -- Inicializa a interface do tema com o estado atual
-syncEditor()
-refreshRoleMarks()
-for name, mark in pairs(presetMarks) do
+AP.syncEditor()
+AP.refreshRoleMarks()
+for name, mark in pairs(AP.presetMarks) do
 	mark.Transparency = (name == ThemeManager.state.preset) and 0 or 1
 end
 
@@ -2571,10 +3245,10 @@ local function onHeartbeat(dt)
 		local fps = math.floor(frames / acc + 0.5)
 		frames, acc = 0, 0
 		fpsOverlay.Text = "FPS " .. fps
-		if opened and currentTab == "Inicio" then
-			fpsStat.Text = tostring(fps)
-			pingStat.Text = tostring(getPing())
-			playersStat.Text = tostring(#Players:GetPlayers())
+		if opened and currentTab == "Inicio" and Trk.stats then
+			Trk.stats.fps.Text = tostring(fps)
+			Trk.stats.ping.Text = tostring(getPing())
+			Trk.stats.players.Text = tostring(#Players:GetPlayers())
 		end
 	end
 end
@@ -2655,160 +3329,451 @@ end)
 
 ----------------------------------------------------------------------
 -- === 11. ABERTURA E INÍCIO
--- A abertura ainda usa o efeito anterior; a Fase 2 a substitui pela
--- animação Matrix, que usa a paleta atual.
+-- Abertura Matrix/terminal: usa a paleta do tema atual, reaproveita os mesmos objetos
+-- a cada quadro e mostra apenas progresso real (etapas concluídas de verdade).
 ----------------------------------------------------------------------
-local splash = new("CanvasGroup", {
-	Name = "Splash",
-	Parent = gui,
-	Size = UDim2.fromScale(1, 1),
-	BackgroundColor3 = R("Bg"),
-	BorderSizePixel = 0,
-	ZIndex = 100,
-	Active = true,
-})
-
-local dvdLayer = new("Frame", {
-	Name = "DvdLayer",
-	Parent = splash,
-	Size = UDim2.fromScale(1, 1),
-	BackgroundTransparency = 1,
-	ClipsDescendants = true,
-	ZIndex = 2,
-})
-local vp0 = camera.ViewportSize
-local dvdSize = math.clamp(math.floor(math.min(vp0.X, vp0.Y) * 0.24), 64, 130)
-local splashLogo = createLogo(dvdLayer, dvdSize, UDim.new(0, math.floor(dvdSize * 0.18)), {})
-local logoScale = new("UIScale", { Parent = splashLogo, Scale = 0.5 })
-local dvd = {
-	x = math.random() * math.max(vp0.X - dvdSize, 1),
-	y = math.random() * math.max(vp0.Y - dvdSize, 1),
-	vx = ((math.random(2) == 1) and 1 or -1) * math.min(vp0.X, vp0.Y) * 0.42,
-	vy = ((math.random(2) == 1) and 1 or -1) * math.min(vp0.X, vp0.Y) * 0.33,
-}
-splashLogo.Position = UDim2.fromOffset(dvd.x, dvd.y)
-
-local dvdConn
-local function stopDvd()
-	if dvdConn then
-		dvdConn:Disconnect()
-		dvdConn = nil
-	end
-end
-dvdConn = RunService.RenderStepped:Connect(function(dt)
-	dt = math.min(dt, 0.05)
-	local vp = camera.ViewportSize
-	local maxX = math.max(vp.X - dvdSize, 0)
-	local maxY = math.max(vp.Y - dvdSize, 0)
-	dvd.x += dvd.vx * dt
-	dvd.y += dvd.vy * dt
-	if dvd.x <= 0 then
-		dvd.x, dvd.vx = 0, math.abs(dvd.vx)
-	elseif dvd.x >= maxX then
-		dvd.x, dvd.vx = maxX, -math.abs(dvd.vx)
-	end
-	if dvd.y <= 0 then
-		dvd.y, dvd.vy = 0, math.abs(dvd.vy)
-	elseif dvd.y >= maxY then
-		dvd.y, dvd.vy = maxY, -math.abs(dvd.vy)
-	end
-	splashLogo.Position = UDim2.fromOffset(dvd.x, dvd.y)
-end)
-splash.Destroying:Connect(stopDvd)
-
-local splashInner = new("Frame", {
-	Parent = splash,
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.fromScale(0.5, 0.5),
-	Size = UDim2.fromScale(1, 1),
-	BackgroundTransparency = 1,
-	ZIndex = 3,
-})
-local splashScale = new("UIScale", { Parent = splashInner })
-splashScale.Scale = math.clamp(math.min(vp0.X / 520, vp0.Y / 330), 0.5, 1.2)
-
-local splashTitle = label(splashInner, CONFIG.Name .. " " .. CONFIG.Version, 42, "Text", Enum.Font.GothamBlack, {
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0.5, -14),
-	Size = UDim2.fromOffset(520, 56),
-	TextXAlignment = Enum.TextXAlignment.Center,
-	TextTransparency = 1,
-})
-
-local status = label(splashInner, "Carregando interface...", 14, "SubText", Enum.Font.GothamBold, {
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0.5, 30),
-	Size = UDim2.fromOffset(320, 20),
-	TextXAlignment = Enum.TextXAlignment.Center,
-})
-local barBg = new("Frame", {
-	Parent = splashInner,
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0.5, 58),
-	Size = UDim2.fromOffset(260, 6),
-	BackgroundColor3 = R("AccentDeep"),
-	BorderSizePixel = 0,
-}, { round(), stroke("AccentDark", 1, 0.2) })
-local barFill = new("Frame", {
-	Parent = barBg,
-	Size = UDim2.fromScale(0, 1),
-	BackgroundColor3 = R("Accent"),
-	BorderSizePixel = 0,
-}, { round() })
-
-task.delay(CONFIG.SplashTime + 14, function()
-	stopDvd()
-	if splash.Parent then
-		splash:Destroy()
-	end
-	if busy then
-		busy = false
-		setOpen(true)
-	end
-end)
-
-Save.init()
 updateScale()
 selectTab("Inicio")
-Save.refreshLabels()
 
-tween(logoScale, 0.9, { Scale = 1 }, Enum.EasingStyle.Back)
-task.delay(0.35, function()
-	tween(splashTitle, 0.7, { TextTransparency = 0 })
-end)
-tween(barFill, CONFIG.SplashTime, { Size = UDim2.fromScale(1, 1) }, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut)
-
-local t0 = os.clock()
-status.Text = "Carregando configurações..."
-local loaded = false
-if Save.permanent then
-	local done = false
-	task.spawn(function()
-		loaded = Save.load()
-		done = true
-	end)
-	while not done and os.clock() - t0 < 8 do
-		task.wait(0.1)
+-- Rede de segurança: o hub sempre abre, mesmo que a abertura falhe ou trave
+task.delay(CONFIG.SplashTime + 16, function()
+	if busy then
+		local old = gui:FindFirstChild("Intro")
+		if old then
+			old:Destroy()
+		end
+		busy = false
+		setOpen(true)
+		refreshHeartbeat()
 	end
-end
-local remaining = CONFIG.SplashTime - (os.clock() - t0)
-if remaining > 0 then
-	task.wait(remaining)
-end
+end)
 
-status.Text = "Pronto!"
-task.wait(0.3)
-tween(splash, 0.45, { GroupTransparency = 1 })
-task.wait(0.5)
-stopDvd()
-if splash.Parent then
-	splash:Destroy()
-end
+task.spawn(function()
+	local conn
+	local alive = true
 
-busy = false
-setOpen(true)
-refreshHeartbeat()
-Save.refreshLabels()
-if Save.permanent and not loaded then
-	notify("Não foi possível carregar as configurações", "Erro")
-end
+	local ok, err = pcall(function()
+		local vp = camera.ViewportSize
+		local inset = GuiService:GetGuiInset().Y
+		local tStart = os.clock()
+		local skipped = false
+
+		-- Raiz: ocupa a tela inteira (o ScreenGui ignora o recuo da barra do Roblox)
+		local intro = new("CanvasGroup", {
+			Name = "Intro",
+			Parent = gui,
+			Position = UDim2.fromScale(0, 0),
+			Size = UDim2.fromScale(1, 1),
+			BackgroundColor3 = R("Bg"),
+			BorderSizePixel = 0,
+			ZIndex = 100,
+			Active = true,
+		})
+
+		-- Chuva de código: um rótulo por coluna, reaproveitado a cada quadro
+		local textSize = math.clamp(math.floor(vp.Y / 26), 11, 16)
+		local cols = math.clamp(math.floor(vp.X / (textSize * 1.15)), 12, 60)
+		local colW = vp.X / cols
+		local rows = math.ceil(vp.Y / (textSize * 1.2)) + 8
+		local CHARS = "01ABCDEF<>/\\|{}[]$#%&*+=-:;"
+		local pool = {}
+		for p = 1, 14 do
+			local chars = {}
+			for r = 1, rows do
+				local n = math.random(#CHARS)
+				chars[r] = string.sub(CHARS, n, n)
+			end
+			pool[p] = table.concat(chars, "\n")
+		end
+
+		local rain = new("Frame", {
+			Parent = intro,
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			ZIndex = 1,
+		})
+		local gradients = {}
+		local drops = {}
+		for i = 1, cols do
+			local lbl = new("TextLabel", {
+				Parent = rain,
+				BackgroundTransparency = 1,
+				Position = UDim2.fromOffset((i - 1) * colW, -vp.Y),
+				Size = UDim2.fromOffset(colW, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				Text = pool[math.random(#pool)],
+				Font = Enum.Font.Code,
+				TextSize = textSize,
+				TextColor3 = Color3.new(1, 1, 1),
+				TextXAlignment = Enum.TextXAlignment.Center,
+				TextYAlignment = Enum.TextYAlignment.Top,
+				ZIndex = 1,
+			})
+			local g = new("UIGradient", {
+				Parent = lbl,
+				Rotation = 90,
+				Color = ColorSequence.new(THEME.Accent, THEME.AccentLight),
+				Transparency = NumberSequence.new({
+					NumberSequenceKeypoint.new(0, 1),
+					NumberSequenceKeypoint.new(0.7, 0.7),
+					NumberSequenceKeypoint.new(1, 0),
+				}),
+			})
+			table.insert(gradients, g)
+			drops[i] = {
+				lbl = lbl,
+				x = (i - 1) * colW,
+				y = -math.random(0, vp.Y),
+				speed = vp.Y * (0.22 + math.random() * 0.38),
+			}
+		end
+		local function recolor()
+			for _, g in ipairs(gradients) do
+				g.Color = ColorSequence.new(THEME.Accent, THEME.AccentLight)
+			end
+		end
+		table.insert(refreshers, recolor)
+
+		-- Partículas discretas
+		local PN = (vp.X * vp.Y > 600000) and 26 or 18
+		local parts = {}
+		for i = 1, PN do
+			local d = math.random(2, 4)
+			local f = new("Frame", {
+				Parent = intro,
+				Size = UDim2.fromOffset(d, d),
+				BackgroundColor3 = R("Highlight"),
+				BackgroundTransparency = 0.35,
+				BorderSizePixel = 0,
+				ZIndex = 2,
+			}, { round() })
+			parts[i] = {
+				f = f,
+				x = math.random() * vp.X,
+				y = math.random() * vp.Y,
+				vx = (math.random() - 0.5) * 18,
+				vy = -(8 + math.random() * 26),
+			}
+			f.Position = UDim2.fromOffset(parts[i].x, parts[i].y)
+		end
+
+		-- Conteúdo central: logo, título e perfil do criador
+		local uiScale = new("UIScale", { Scale = math.clamp(math.min(vp.X / 560, vp.Y / 380), 0.55, 1.25) })
+		local center = new("Frame", {
+			Parent = intro,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.45),
+			Size = UDim2.fromOffset(520, 300),
+			BackgroundTransparency = 1,
+			ZIndex = 5,
+		}, { uiScale })
+		createLogo(center, 120, nil, {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 0),
+			ZIndex = 5,
+		})
+		label(center, CONFIG.Name .. " " .. CONFIG.Version, 38, "Text", Enum.Font.GothamBlack, {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 130),
+			Size = UDim2.new(1, 0, 0, 46),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			ZIndex = 5,
+		})
+		label(center, "interface universal · temas dinâmicos", 14, "AccentLight", Enum.Font.Code, {
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 180),
+			Size = UDim2.new(1, 0, 0, 20),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			ZIndex = 5,
+		})
+
+		local chip = new("Frame", {
+			Parent = center,
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 218),
+			Size = UDim2.fromOffset(250, 56),
+			BackgroundColor3 = R("Panel"),
+			BackgroundTransparency = 0.2,
+			BorderSizePixel = 0,
+			ZIndex = 5,
+		}, { round(), stroke("Accent", 1.5, 0.2) })
+		local av = new("Frame", {
+			Parent = chip,
+			AnchorPoint = Vector2.new(0, 0.5),
+			Position = UDim2.new(0, 8, 0.5, 0),
+			Size = UDim2.fromOffset(40, 40),
+			BackgroundColor3 = R("Row"),
+			BorderSizePixel = 0,
+			ClipsDescendants = true,
+			ZIndex = 6,
+		}, { round(), stroke("Highlight", 1.5, 0) })
+		local avImg = new("ImageLabel", {
+			Parent = av,
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			ScaleType = Enum.ScaleType.Crop,
+			Visible = false,
+			ZIndex = 7,
+		})
+		local creatorName = CONFIG.Creator.Name
+		local initials = string.sub(creatorName, 1, 1) .. (string.match(creatorName, "%u") or "")
+		local avInit = label(av, initials, 15, "AccentLight", Enum.Font.GothamBlack, {
+			Size = UDim2.fromScale(1, 1),
+			TextXAlignment = Enum.TextXAlignment.Center,
+			ZIndex = 7,
+		})
+		local function setAvatar(image)
+			avImg.Image = image
+			avImg.Visible = true
+			avInit.Visible = false
+		end
+		if CONFIG.Creator.Avatar ~= "" then
+			setAvatar(CONFIG.Creator.Avatar)
+		elseif CONFIG.Creator.UserId ~= 0 then
+			task.spawn(function()
+				local okThumb, content = pcall(function()
+					return Players:GetUserThumbnailAsync(
+						CONFIG.Creator.UserId,
+						Enum.ThumbnailType.HeadShot,
+						Enum.ThumbnailSize.Size100x100
+					)
+				end)
+				if okThumb and content and alive then
+					setAvatar(content)
+				end
+			end)
+		end
+		label(chip, creatorName, 16, "Text", Enum.Font.GothamBlack, {
+			Position = UDim2.fromOffset(58, 9),
+			Size = UDim2.new(1, -68, 0, 20),
+			ZIndex = 6,
+		})
+		label(chip, "criador do Hyra Hub", 11, "Muted", Enum.Font.GothamBold, {
+			Position = UDim2.fromOffset(58, 31),
+			Size = UDim2.new(1, -68, 0, 14),
+			ZIndex = 6,
+		})
+
+		-- Terminal e progresso real (cada etapa só conta quando realmente termina)
+		local term = label(intro, "", 12, "AccentLight", Enum.Font.Code, {
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 14, 1, -16),
+			Size = UDim2.new(1, -28, 0, 96),
+			TextYAlignment = Enum.TextYAlignment.Bottom,
+			ZIndex = 5,
+		})
+		local termLines = {}
+		local cursorOn = true
+		local function paintTerm()
+			term.Text = table.concat(termLines, "\n") .. (cursorOn and "_" or " ")
+		end
+		local function say(text)
+			table.insert(termLines, text)
+			if #termLines > 5 then
+				table.remove(termLines, 1)
+			end
+			paintTerm()
+		end
+		task.spawn(function()
+			while alive do
+				cursorOn = not cursorOn
+				paintTerm()
+				task.wait(0.5)
+			end
+		end)
+
+		local barBg = new("Frame", {
+			Parent = intro,
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.fromScale(0, 1),
+			Size = UDim2.new(1, 0, 0, 3),
+			BackgroundColor3 = R("Border"),
+			BorderSizePixel = 0,
+			ZIndex = 6,
+		})
+		local barFill = new("Frame", {
+			Parent = barBg,
+			Size = UDim2.fromScale(0, 1),
+			BackgroundColor3 = R("Accent"),
+			BorderSizePixel = 0,
+			ZIndex = 7,
+		})
+		local stages = { interface = false, save = false, prefs = false, experience = false }
+		local function mark(stage, line)
+			if stages[stage] then
+				return
+			end
+			stages[stage] = true
+			local n = 0
+			for _, v in pairs(stages) do
+				if v then
+					n += 1
+				end
+			end
+			tween(barFill, 0.35, { Size = UDim2.fromScale(n / 4, 1) })
+			if line then
+				say(line)
+			end
+		end
+
+		local skipBtn = new("TextButton", {
+			Parent = intro,
+			AnchorPoint = Vector2.new(1, 0),
+			Position = UDim2.new(1, -14, 0, inset + 10),
+			Size = UDim2.fromOffset(84, 34),
+			BackgroundColor3 = R("Button"),
+			Text = "PULAR",
+			TextColor3 = R("OnAccent"),
+			Font = Enum.Font.GothamBold,
+			TextSize = 13,
+			AutoButtonColor = false,
+			ZIndex = 10,
+		}, { corner(8) })
+		hover(skipBtn, "Button", "ButtonHover")
+		skipBtn.MouseButton1Click:Connect(function()
+			skipped = true
+		end)
+
+		-- Animação: uma única conexão, sem criar objetos novos a cada quadro
+		local lastW, lastH = 0, 0
+		conn = RunService.RenderStepped:Connect(function(dt)
+			dt = math.min(dt, 0.05)
+			local vs = camera.ViewportSize
+			local W, H = vs.X, vs.Y
+			if W ~= lastW or H ~= lastH then
+				lastW, lastH = W, H
+				colW = W / cols
+				for i = 1, cols do
+					local d = drops[i]
+					d.x = (i - 1) * colW
+					d.lbl.Size = UDim2.fromOffset(colW, 0)
+				end
+				uiScale.Scale = math.clamp(math.min(W / 560, H / 380), 0.55, 1.25)
+			end
+			for i = 1, cols do
+				local d = drops[i]
+				d.y += d.speed * dt
+				if d.y > H then
+					local h = d.lbl.AbsoluteSize.Y
+					if h < 1 then
+						h = H
+					end
+					d.y = -h - math.random(0, math.floor(H * 0.5))
+					d.lbl.Text = pool[math.random(#pool)]
+				end
+				d.lbl.Position = UDim2.fromOffset(d.x, d.y)
+			end
+			for i = 1, PN do
+				local p = parts[i]
+				p.x += p.vx * dt
+				p.y += p.vy * dt
+				if p.y < -6 then
+					p.y = H + 6
+					p.x = math.random() * W
+				end
+				if p.x < -6 then
+					p.x = W + 6
+				elseif p.x > W + 6 then
+					p.x = -6
+				end
+				p.f.Position = UDim2.fromOffset(p.x, p.y)
+			end
+		end)
+
+		-- Sequência real de inicialização
+		say("> hyra_hub " .. CONFIG.Version)
+		mark("interface", "> interface carregada")
+		task.spawn(function()
+			Experience.detect()
+			if alive then
+				mark("experience", "> experiência: " .. (Experience.name or "?"))
+				say("> " .. Experience.statusText())
+			end
+		end)
+		Save.init()
+		mark("save", Save.permanent and "> salvamento: servidor" or "> salvamento: somente sessão")
+		Save.refreshLabels()
+
+		local loaded = false
+		local loadDone = not Save.permanent
+		if Save.permanent then
+			task.spawn(function()
+				loaded = Save.load()
+				loadDone = true
+			end)
+			local t0 = os.clock()
+			while not loadDone and os.clock() - t0 < 8 and not skipped do
+				task.wait(0.1)
+			end
+		end
+		if not Save.permanent then
+			mark("prefs", "> preferências: padrão da sessão")
+		elseif loaded then
+			mark("prefs", "> preferências carregadas (tema " .. (PRESETS[ThemeManager.state.preset] and PRESETS[ThemeManager.state.preset].label or "?") .. ")")
+		elseif loadDone then
+			mark("prefs", "> preferências: não foi possível carregar")
+		end
+
+		-- Tempo mínimo de exibição; termina antes se o jogador pular ou desligar a animação
+		while alive and not skipped do
+			local elapsed = os.clock() - tStart
+			if not ThemeManager.state.anim then
+				break
+			end
+			if elapsed >= CONFIG.SplashTime and (stages.experience or elapsed >= CONFIG.SplashTime + 3) then
+				break
+			end
+			task.wait(0.05)
+		end
+
+		say("> pronto")
+		local fade = (skipped or not ThemeManager.state.anim) and 0.15 or 0.45
+		tween(intro, fade, { GroupTransparency = 1 })
+		task.wait(fade + 0.05)
+
+		-- Limpeza: conexões, atualização de cores e objetos da abertura
+		alive = false
+		if conn then
+			conn:Disconnect()
+			conn = nil
+		end
+		for i = #refreshers, 1, -1 do
+			if refreshers[i] == recolor then
+				table.remove(refreshers, i)
+			end
+		end
+		intro:Destroy()
+
+		busy = false
+		setOpen(true)
+		refreshHeartbeat()
+		Save.refreshLabels()
+		if Save.permanent and loadDone and not loaded then
+			notify("Não foi possível carregar as configurações", "Erro")
+		end
+	end)
+
+	if not ok then
+		alive = false
+		warn("[HYRA HUB] falha na abertura (a interface abre sem a animação): " .. tostring(err))
+		if conn then
+			conn:Disconnect()
+			conn = nil
+		end
+		local old = gui:FindFirstChild("Intro")
+		if old then
+			old:Destroy()
+		end
+		if not Save.inited then
+			Save.init()
+		end
+		if Save.permanent then
+			pcall(Save.load)
+		end
+		Save.refreshLabels()
+		busy = false
+		setOpen(true)
+		refreshHeartbeat()
+	end
+end)
+
