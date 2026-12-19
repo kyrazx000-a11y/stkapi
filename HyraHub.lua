@@ -56,6 +56,8 @@ local CONFIG = {
 	Name = "HYRA HUB",
 	Version = "1.0",
 	Edition = "UNIVERSAL",
+	-- Identificador do build (fonte única; aparece na aba Info e no Output). Mude a cada versão publicada.
+	Build = "2026-12-19.a1",
 	ToggleKey = Enum.KeyCode.RightShift,
 	SplashTime = 2.6,
 	WindowHeight = 380,
@@ -71,6 +73,7 @@ local CONFIG = {
 	-- o hub abre em qualquer experiência, mas só como interface (sem integrações de gameplay).
 	AuthorizedUniverseIds = {},
 }
+print("[HyraHub] " .. CONFIG.Name .. " " .. CONFIG.Version .. " build " .. CONFIG.Build)
 
 -- >>> IDs DOS ÍCONES (opcional): "rbxassetid://NUMERO" dos PNGs brancos de assets/icons_png.
 -- Vazio = o ícone é desenhado pelo próprio script (ICON_SHAPES), já na cor do tema.
@@ -2993,6 +2996,7 @@ addSection(pgInfo, "Sobre")
 addInfo(
 	pgInfo,
 	CONFIG.Name .. " " .. CONFIG.Version
+		.. "\nBuild: " .. CONFIG.Build
 		.. "\nCriador: " .. CONFIG.Creator.Name
 		.. "\nInterface universal para experiências Roblox próprias ou autorizadas. Não executa automação de combate, farm, movimento nem teleporte."
 )
