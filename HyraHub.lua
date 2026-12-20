@@ -38,6 +38,7 @@ local Lighting = game:GetService("Lighting")
 local HttpService = game:GetService("HttpService")
 local Stats = game:GetService("Stats")
 local MarketplaceService = game:GetService("MarketplaceService")
+local ContentProvider = game:GetService("ContentProvider")
 
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
@@ -72,28 +73,64 @@ local CONFIG = {
 }
 print("[HyraHub] " .. CONFIG.Name .. " " .. CONFIG.Version .. " build " .. CONFIG.Build)
 
--- >>> IDs DOS ÍCONES (opcional): "rbxassetid://NUMERO" dos PNGs brancos de assets/icons_png.
--- Vazio = o ícone é desenhado pelo próprio script (ICON_SHAPES), já na cor do tema.
--- Logo: use o PNG BRANCO (assets/logo/logo_hyra_white_*.png) com CONFIG.LogoTint = true.
--- Se usar ID para Minimizar, use também para Expandir (o botão troca os dois).
+-- >>> ÍCONES: PNGs brancos com fundo transparente (256x256, ~20-25% de margem), tingidos pelo tema.
+-- ICON_ASSETS guarda os 32 IDs oficiais, cada um uma única vez. ICONS liga as chaves da interface
+-- (abas, botões do topo e avisos) a esses IDs. Chave vazia = o ícone é desenhado pelo script
+-- (ICON_SHAPES). Se uma imagem falhar ao carregar, o desenho por código assume sozinho.
+-- Logo: use o PNG BRANCO com CONFIG.LogoTint = true (ainda sem ID).
+local ICON_ASSETS = {
+	add = "rbxassetid://121152304283976",
+	calendar = "rbxassetid://91525126572270",
+	clock = "rbxassetid://71030042267375",
+	close = "rbxassetid://104432084398116",
+	confirm = "rbxassetid://112276276731793",
+	crown = "rbxassetid://116331083930850",
+	download = "rbxassetid://88191941767342",
+	eye = "rbxassetid://101700914014357",
+	fruit = "rbxassetid://71008577629428",
+	gem = "rbxassetid://95026145079036",
+	home = "rbxassetid://116240006600233",
+	info = "rbxassetid://136652348138045",
+	location = "rbxassetid://112488337116583",
+	maximize = "rbxassetid://112247795433611",
+	minimize = "rbxassetid://123476270597400",
+	modules = "rbxassetid://93548803928232",
+	notifications = "rbxassetid://132192460130356",
+	palette = "rbxassetid://97143422665518",
+	pause = "rbxassetid://110277443999197",
+	performance = "rbxassetid://81299137136020",
+	play = "rbxassetid://136249713171668",
+	progress = "rbxassetid://89927777822951",
+	refresh = "rbxassetid://94361728890131",
+	remove = "rbxassetid://119188596696783",
+	search = "rbxassetid://91219195533272",
+	settings = "rbxassetid://13944362991182",
+	swords = "rbxassetid://122662010628291",
+	tasks = "rbxassetid://101503710495552",
+	timer = "rbxassetid://92100255931673",
+	trash = "rbxassetid://100816803739332",
+	tuning = "rbxassetid://108635802738757",
+	upload = "rbxassetid://91391175269990",
+}
+
 local ICONS = {
 	Logo = "",
-	Inicio = "",
-	Progressao = "",
-	Bosses = "",
-	Items = "",
-	Fruits = "",
-	Ferramentas = "",
-	Modulos = "",
-	Aparencia = "",
-	Config = "",
-	Info = "",
-	Fechar = "",
-	Minimizar = "",
-	Expandir = "",
-	Aviso = "",
-	Erro = "",
-	Sucesso = "",
+	Inicio = ICON_ASSETS.home,
+	Progressao = ICON_ASSETS.progress,
+	Bosses = ICON_ASSETS.crown,
+	Items = ICON_ASSETS.swords,
+	Fruits = ICON_ASSETS.fruit,
+	Ferramentas = ICON_ASSETS.timer,
+	Modulos = ICON_ASSETS.modules,
+	Aparencia = ICON_ASSETS.palette,
+	Config = ICON_ASSETS.settings,
+	Info = ICON_ASSETS.info,
+	Fechar = ICON_ASSETS.close,
+	Minimizar = ICON_ASSETS.minimize,
+	Expandir = ICON_ASSETS.maximize,
+	Aviso = "", -- sem PNG equivalente: continua o desenho por código
+	Erro = ICON_ASSETS.close,
+	Sucesso = ICON_ASSETS.confirm,
 }
 
 -- Formas dos ícones numa grade de 64x64 (traço 5, pontas arredondadas).
@@ -102,16 +139,16 @@ local ICON_SHAPES = {
 	Inicio = { {"pl", 10, 32, 32, 12, 54, 32}, {"pl", 16, 28, 16, 52, 48, 52, 48, 28}, {"pl", 27, 52, 27, 38, 37, 38, 37, 52} },
 	Progressao = { {"rc", 10, 38, 12, 14, 2}, {"rc", 26, 28, 12, 24, 2}, {"rc", 42, 16, 12, 36, 2} },
 	Bosses = { {"pl", 10, 46, 10, 22, 22, 34, 32, 16, 42, 34, 54, 22, 54, 46, 10, 46} },
-	Items = { {"pl", 20, 14, 44, 14, 56, 28, 32, 54, 8, 28, 20, 14}, {"pl", 8, 28, 56, 28}, {"pl", 26, 28, 32, 54, 38, 28} },
+	Items = { {"pl", 10, 10, 54, 54}, {"pl", 34, 50, 50, 34}, {"pl", 54, 10, 10, 54}, {"pl", 30, 50, 14, 34} }, -- espadas cruzadas
 	Fruits = { {"pl", 32, 56, 24, 37.5, 22.2, 36, 20.6, 34.2, 19.4, 32.1, 18.6, 29.9, 18.1, 27.6, 18, 25.3, 18.3, 22.9, 19.1, 20.7, 20.1, 18.6, 21.5, 16.7, 23.3, 15.1, 25.2, 13.8, 27.4, 12.8, 29.6, 12.2, 32, 12, 34.4, 12.2, 36.6, 12.8, 38.8, 13.8, 40.7, 15.1, 42.5, 16.7, 43.9, 18.6, 44.9, 20.7, 45.7, 22.9, 46, 25.3, 45.9, 27.6, 45.4, 29.9, 44.6, 32.1, 43.4, 34.2, 41.8, 36, 40, 37.5, 32, 56}, {"ci", 32, 26, 5} },
 	Ferramentas = { {"ci", 32, 36, 18}, {"pl", 32, 36, 32, 25}, {"pl", 32, 36, 40, 40}, {"pl", 26, 9, 38, 9}, {"pl", 32, 9, 32, 18} },
-	Modulos = { {"rc", 10, 10, 18, 18, 4}, {"rc", 36, 10, 18, 18, 4}, {"rc", 10, 36, 18, 18, 4}, {"rc", 36, 36, 18, 18, 4} },
-	Aparencia = { {"pl", 32, 8, 45.5, 29.5, 46.4, 31, 47, 32.5, 47.5, 34.2, 47.9, 35.8, 48, 37.5, 48, 39.2, 47.7, 40.9, 47.3, 42.6, 46.8, 44.2, 46, 45.7, 45.1, 47.2, 44.1, 48.5, 42.9, 49.7, 41.6, 50.8, 40.1, 51.8, 38.6, 52.6, 37, 53.2, 35.4, 53.6, 33.7, 53.9, 32, 54, 30.3, 53.9, 28.6, 53.6, 27, 53.2, 25.4, 52.6, 23.9, 51.8, 22.4, 50.8, 21.1, 49.7, 19.9, 48.5, 18.9, 47.2, 18, 45.7, 17.2, 44.2, 16.7, 42.6, 16.3, 40.9, 16, 39.2, 16, 37.5, 16.1, 35.8, 16.5, 34.2, 17, 32.5, 17.6, 31, 18.5, 29.5, 32, 8} },
+	Modulos = { {"pl", 32, 8, 52, 20, 52, 44, 32, 56, 12, 44, 12, 20, 32, 8}, {"pl", 12, 20, 32, 32, 52, 20}, {"pl", 32, 32, 32, 56} }, -- cubo
+	Aparencia = { {"ci", 32, 32, 22}, {"dt", 22, 28}, {"dt", 32, 21}, {"dt", 42, 28}, {"dt", 43, 40} }, -- paleta
 	Config = { {"ci", 32, 32, 14}, {"pl", 46, 32, 55, 32}, {"pl", 41.9, 41.9, 48.3, 48.3}, {"pl", 32, 46, 32, 55}, {"pl", 22.1, 41.9, 15.7, 48.3}, {"pl", 18, 32, 9, 32}, {"pl", 22.1, 22.1, 15.7, 15.7}, {"pl", 32, 18, 32, 9}, {"pl", 41.9, 22.1, 48.3, 15.7}, {"ci", 32, 32, 5} },
 	Info = { {"ci", 32, 32, 22}, {"pl", 32, 30, 32, 44}, {"dt", 32, 21} },
 	Fechar = { {"pl", 16, 16, 48, 48}, {"pl", 48, 16, 16, 48} },
 	Minimizar = { {"pl", 14, 32, 50, 32} },
-	Expandir = { {"pl", 14, 32, 50, 32}, {"pl", 32, 14, 32, 50} },
+	Expandir = { {"pl", 10, 24, 10, 10, 24, 10}, {"pl", 40, 10, 54, 10, 54, 24}, {"pl", 54, 40, 54, 54, 40, 54}, {"pl", 24, 54, 10, 54, 10, 40} }, -- maximizar
 	Aviso = { {"pl", 32, 10, 56, 52, 8, 52, 32, 10}, {"pl", 32, 24, 32, 38}, {"dt", 32, 45} },
 	Erro = { {"ci", 32, 32, 22}, {"pl", 24, 24, 40, 40}, {"pl", 40, 24, 24, 40} },
 	Sucesso = { {"ci", 32, 32, 22}, {"pl", 21, 33, 29, 41, 44, 25} },
@@ -417,7 +454,7 @@ local function label(parent, text, size, role, font, extra)
 end
 
 -- Ícones: usa o PNG (ICONS[chave]) se houver ID; senão desenha a forma de ICON_SHAPES com Frames.
-local Icons = { parts = setmetatable({}, { __mode = "k" }) }
+local Icons = { parts = setmetatable({}, { __mode = "k" }), images = setmetatable({}, { __mode = "k" }) }
 
 function Icons.draw(box, key, size, role)
 	local parts = {}
@@ -488,55 +525,98 @@ end
 
 -- Pinta o ícone (imagem ou formas) com uma cor
 function Icons.tint(obj, color)
-	if obj:IsA("ImageLabel") then
-		obj.ImageColor3 = color
-	else
-		for _, e in ipairs(Icons.parts[obj] or {}) do
-			e.inst[e.prop] = color
+	local img = Icons.images[obj]
+	if img then
+		img.ImageColor3 = color
+	end
+	for _, e in ipairs(Icons.parts[obj] or {}) do
+		e.inst[e.prop] = color
+	end
+end
+
+-- Cada ícone é uma caixa size x size. Dentro dela fica a imagem (PNG) ou, se não houver ID ou a
+-- imagem falhar, o desenho por código. O ImageLabel é maior que a caixa porque o PNG tem margem
+-- transparente: assim o DESENHO ocupa o tamanho pedido e continua centralizado.
+local ICON_IMG_SCALE = 1.4
+local iconLoaded = {} -- id -> true (carregou) | false (falhou); evita repetir a verificação
+
+local function buildIcon(box, key, size, role)
+	local id = ICONS[key]
+	if id and id ~= "" and iconLoaded[id] ~= false then
+		local px = math.floor(size * ICON_IMG_SCALE + 0.5)
+		local img = new("ImageLabel", {
+			Name = "IconImage",
+			Parent = box,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Position = UDim2.fromScale(0.5, 0.5),
+			Size = UDim2.fromOffset(px, px),
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Image = id,
+			ImageColor3 = R(role),
+			ScaleType = Enum.ScaleType.Fit,
+		})
+		Icons.images[box] = img
+		if iconLoaded[id] == nil then
+			task.spawn(function()
+				-- Só cai no desenho por código se o Roblox informar Failure ou TimedOut explicitamente.
+				-- Sem resposta (API indisponível) a imagem simplesmente continua carregando.
+				local failedNow = false
+				pcall(function()
+					ContentProvider:PreloadAsync({ img }, function(_, status)
+						pcall(function()
+							if status == Enum.AssetFetchStatus.Success then
+								iconLoaded[id] = true
+							elseif status == Enum.AssetFetchStatus.Failure then
+								iconLoaded[id] = false
+								failedNow = true
+							elseif status == Enum.AssetFetchStatus.TimedOut then
+								failedNow = true -- pode funcionar depois: não marca como falha permanente
+							end
+						end)
+					end)
+				end)
+				-- Falhou: troca esta imagem pelo desenho por código, mantendo a cor atual
+				if failedNow and img.Parent == box then
+					local color = img.ImageColor3
+					img:Destroy()
+					if Icons.images[box] == img then
+						Icons.images[box] = nil
+					end
+					Icons.draw(box, key, size, role)
+					Icons.tint(box, color)
+				end
+			end)
 		end
+	else
+		Icons.draw(box, key, size, role)
 	end
 end
 
 local function makeIcon(parent, key, size, role, extra)
-	local id = ICONS[key]
-	local obj
-	if id and id ~= "" then
-		obj = new("ImageLabel", {
-			Parent = parent,
-			BackgroundTransparency = 1,
-			Size = UDim2.fromOffset(size, size),
-			Image = id,
-			ImageColor3 = R(role or "Text"),
-			ScaleType = Enum.ScaleType.Fit,
-		})
-	else
-		obj = new("Frame", {
-			Parent = parent,
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			Size = UDim2.fromOffset(size, size),
-		})
-		obj:SetAttribute("IconSize", size)
-		obj:SetAttribute("IconRole", role or "Text")
-		Icons.draw(obj, key, size, role or "Text")
-	end
+	local box = new("Frame", {
+		Parent = parent,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.fromOffset(size, size),
+	})
+	box:SetAttribute("IconSize", size)
+	box:SetAttribute("IconRole", role or "Text")
+	buildIcon(box, key, size, role or "Text")
 	if extra then
 		for k, v in pairs(extra) do
-			obj[k] = v
+			box[k] = v
 		end
 	end
-	return obj
+	return box
 end
 
 local function setIconKey(obj, key)
-	if obj:IsA("ImageLabel") then
-		obj.Image = ICONS[key] or ""
-	else
-		for _, c in ipairs(obj:GetChildren()) do
-			c:Destroy()
-		end
-		Icons.draw(obj, key, obj:GetAttribute("IconSize") or 16, obj:GetAttribute("IconRole") or "Text")
+	for _, c in ipairs(obj:GetChildren()) do
+		c:Destroy()
 	end
+	Icons.images[obj] = nil
+	buildIcon(obj, key, obj:GetAttribute("IconSize") or 16, obj:GetAttribute("IconRole") or "Text")
 end
 
 local orderCounter = setmetatable({}, { __mode = "k" })
@@ -828,7 +908,7 @@ local function notify(text, kind)
 		ZIndex = 60,
 	}, { corner(9), stroke("Accent", 1.5, 0.15) })
 	currentToast = toast
-	makeIcon(toast, kind or "Sucesso", 16, "AccentLight", { Position = UDim2.fromOffset(10, 11), ZIndex = 61 })
+	makeIcon(toast, kind or "Sucesso", 18, "AccentLight", { Position = UDim2.fromOffset(9, 10), ZIndex = 61 })
 	label(toast, text, 13, "Text", Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(32, 0),
 		Size = UDim2.new(1, -40, 1, 0),
@@ -988,7 +1068,7 @@ local function topButton(iconKey, xOffset)
 		Text = "",
 		AutoButtonColor = false,
 	}, { corner(7) })
-	local icon = makeIcon(b, iconKey, 14, "OnAccent", {
+	local icon = makeIcon(b, iconKey, 16, "OnAccent", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
 	})
@@ -1165,7 +1245,7 @@ local function createTab(id, title, order, iconKey)
 		BorderSizePixel = 0,
 		ZIndex = 3,
 	}, { round() })
-	local icon = makeIcon(btn, iconKey, 18, "Icon", { Position = UDim2.fromOffset(12, 9), ZIndex = 3 })
+	local icon = makeIcon(btn, iconKey, 20, "Icon", { Position = UDim2.fromOffset(11, 8), ZIndex = 3 })
 	local nameLbl = label(btn, title, 13, "SubText", Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(40, 0),
 		Size = UDim2.new(1, -44, 1, 0),
@@ -2890,7 +2970,7 @@ local function applyLayout(compact)
 	contentArea.Size = UDim2.new(1, -sideW, 1, -TOP_H)
 	for _, t in pairs(tabs) do
 		t.name.Visible = not compact
-		t.icon.Position = compact and UDim2.fromOffset(11, 9) or UDim2.fromOffset(12, 9)
+		t.icon.Position = compact and UDim2.fromOffset(10, 8) or UDim2.fromOffset(11, 8)
 	end
 	versionBadge.Visible = not compact
 	editionLbl.Visible = not compact
