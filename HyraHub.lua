@@ -780,7 +780,7 @@ local Trk = {}
 -- === 5. GUI RAIZ E NOTIFICAÇÕES
 -- (o salvamento foi removido nesta versão; as preferências ficam em memória)
 ----------------------------------------------------------------------
-for _, name in ipairs({ "HyraHub", "KyraHub" }) do
+for _, name in ipairs({ "HyraHub", "KyraHub", "HyraHubIntroBG" }) do
 	local old = playerGui:FindFirstChild(name)
 	if old then
 		old:Destroy()
@@ -799,6 +799,20 @@ local gui = new("ScreenGui", {
 	DisplayOrder = 100,
 	Parent = playerGui,
 })
+
+-- Camada de fundo da abertura: ScreenGui próprio em tela cheia (existe só durante a abertura).
+-- Todos os caminhos de encerramento (fim normal, erro e rede de segurança) passam por destroyIntro().
+local introBG
+local function destroyIntro()
+	local old = gui:FindFirstChild("Intro")
+	if old then
+		old:Destroy()
+	end
+	if introBG then
+		introBG:Destroy()
+		introBG = nil
+	end
+end
 
 local currentToast
 local function notify(text, kind)
@@ -2908,7 +2922,7 @@ function ThemeManager.apply()
 	end
 	for i = #themed, 1, -1 do
 		local e = themed[i]
-		if e.inst:IsDescendantOf(gui) then
+		if e.inst:IsDescendantOf(gui) or (introBG and e.inst:IsDescendantOf(introBG)) then
 			e.inst[e.prop] = THEME[e.role]
 		else
 			table.remove(themed, i)
@@ -3161,10 +3175,7 @@ selectTab("Inicio")
 -- Rede de segurança: o hub sempre abre, mesmo que a abertura falhe ou trave
 task.delay(CONFIG.SplashTime + 16, function()
 	if busy then
-		local old = gui:FindFirstChild("Intro")
-		if old then
-			old:Destroy()
-		end
+		destroyIntro()
 		busy = false
 		setOpen(true)
 		refreshHeartbeat()
@@ -3181,13 +3192,44 @@ task.spawn(function()
 		local tStart = os.clock()
 		local skipped = false
 
-		-- Raiz: ocupa a tela inteira (o ScreenGui ignora o recuo da barra do Roblox)
+		destroyIntro() -- nunca deixa duas camadas de abertura ao mesmo tempo
+
+		-- Camada de fundo: ScreenGui próprio com ScreenInsets = None, ou seja, cobre a tela real
+		-- (inclusive as laterais do notch/furo da câmera em paisagem). Só contém fundo, chuva e
+		-- partículas, que não são interativos. Fica logo abaixo do ScreenGui principal.
+		introBG = new("ScreenGui", {
+			Name = "HyraHubIntroBG",
+			ResetOnSpawn = false,
+			IgnoreGuiInset = true,
+			ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+			DisplayOrder = gui.DisplayOrder - 1,
+			Parent = playerGui,
+		})
+		local okInsets = pcall(function()
+			introBG.ScreenInsets = Enum.ScreenInsets.None
+		end)
+		if not okInsets then
+			warn("[HYRA HUB] ScreenInsets indisponível: o fundo da abertura pode não cobrir as laterais")
+		end
+		local bgRoot = new("CanvasGroup", {
+			Name = "IntroBG",
+			Parent = introBG,
+			Position = UDim2.fromScale(0, 0),
+			Size = UDim2.fromScale(1, 1),
+			BackgroundColor3 = R("Bg"),
+			BorderSizePixel = 0,
+			ZIndex = 1,
+			Active = true,
+		})
+
+		-- Camada de conteúdo (logo, textos, terminal, progresso): fica no ScreenGui principal,
+		-- que respeita a área segura do aparelho. Transparente para o fundo aparecer por trás.
 		local intro = new("CanvasGroup", {
 			Name = "Intro",
 			Parent = gui,
 			Position = UDim2.fromScale(0, 0),
 			Size = UDim2.fromScale(1, 1),
-			BackgroundColor3 = R("Bg"),
+			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			ZIndex = 100,
 			Active = true,
@@ -3200,17 +3242,22 @@ task.spawn(function()
 		local rows = math.ceil(vp.Y / (textSize * 1.2)) + 8
 		local CHARS = "01ABCDEF<>/\\|{}[]$#%&*+=-:;"
 		local pool = {}
-		for p = 1, 14 do
-			local chars = {}
-			for r = 1, rows do
-				local n = math.random(#CHARS)
-				chars[r] = string.sub(CHARS, n, n)
+		local rowsBuilt = 0
+		local function buildPool(rowCount)
+			rowsBuilt = rowCount
+			for p = 1, 14 do
+				local chars = {}
+				for r = 1, rowCount do
+					local n = math.random(#CHARS)
+					chars[r] = string.sub(CHARS, n, n)
+				end
+				pool[p] = table.concat(chars, "\n")
 			end
-			pool[p] = table.concat(chars, "\n")
 		end
+		buildPool(rows)
 
 		local rain = new("Frame", {
-			Parent = intro,
+			Parent = bgRoot,
 			Size = UDim2.fromScale(1, 1),
 			BackgroundTransparency = 1,
 			ZIndex = 1,
@@ -3263,7 +3310,7 @@ task.spawn(function()
 		for i = 1, PN do
 			local d = math.random(2, 4)
 			local f = new("Frame", {
-				Parent = intro,
+				Parent = bgRoot,
 				Size = UDim2.fromOffset(d, d),
 				BackgroundColor3 = R("Highlight"),
 				BackgroundTransparency = 0.35,
@@ -3398,7 +3445,7 @@ task.spawn(function()
 			paintTerm()
 		end
 		task.spawn(function()
-			while alive do
+			while alive and bgRoot.Parent do
 				cursorOn = not cursorOn
 				paintTerm()
 				task.wait(0.5)
@@ -3459,19 +3506,43 @@ task.spawn(function()
 
 		-- Animação: uma única conexão, sem criar objetos novos a cada quadro
 		local lastW, lastH = 0, 0
+		local lastSW, lastSH = 0, 0
 		conn = RunService.RenderStepped:Connect(function(dt)
+			-- Se a abertura foi encerrada por outro caminho (erro ou rede de segurança), para aqui
+			if not bgRoot.Parent then
+				if conn then
+					conn:Disconnect()
+					conn = nil
+				end
+				return
+			end
 			dt = math.min(dt, 0.05)
-			local vs = camera.ViewportSize
+			-- Fundo: tamanho real da camada de tela cheia (cai para ViewportSize antes do 1º layout)
+			local vs = bgRoot.AbsoluteSize
+			if vs.X < 1 or vs.Y < 1 then
+				vs = camera.ViewportSize
+			end
 			local W, H = vs.X, vs.Y
-			if W ~= lastW or H ~= lastH then
-				lastW, lastH = W, H
+			-- Conteúdo: tamanho da área segura (onde ficam os textos)
+			local sa = intro.AbsoluteSize
+			local SW, SH = W, H
+			if sa.X >= 1 and sa.Y >= 1 then
+				SW, SH = sa.X, sa.Y
+			end
+			if W ~= lastW or H ~= lastH or SW ~= lastSW or SH ~= lastSH then
+				lastW, lastH, lastSW, lastSH = W, H, SW, SH
 				colW = W / cols
 				for i = 1, cols do
 					local d = drops[i]
 					d.x = (i - 1) * colW
 					d.lbl.Size = UDim2.fromOffset(colW, 0)
 				end
-				uiScale.Scale = math.clamp(math.min(W / 560, H / 380), 0.55, 1.25)
+				-- Tela mais alta depois de girar: recria o texto das colunas com linhas suficientes
+				local needRows = math.ceil(H / (textSize * 1.2)) + 8
+				if needRows > rowsBuilt then
+					buildPool(needRows)
+				end
+				uiScale.Scale = math.clamp(math.min(SW / 560, SH / 380), 0.55, 1.25)
 			end
 			for i = 1, cols do
 				local d = drops[i]
@@ -3528,6 +3599,7 @@ task.spawn(function()
 		say("> pronto")
 		local fade = (skipped or not ThemeManager.state.anim) and 0.15 or 0.45
 		tween(intro, fade, { GroupTransparency = 1 })
+		tween(bgRoot, fade, { GroupTransparency = 1 })
 		task.wait(fade + 0.05)
 
 		-- Limpeza: conexões, atualização de cores e objetos da abertura
@@ -3541,7 +3613,7 @@ task.spawn(function()
 				table.remove(refreshers, i)
 			end
 		end
-		intro:Destroy()
+		destroyIntro()
 
 		busy = false
 		setOpen(true)
@@ -3555,10 +3627,7 @@ task.spawn(function()
 			conn:Disconnect()
 			conn = nil
 		end
-		local old = gui:FindFirstChild("Intro")
-		if old then
-			old:Destroy()
-		end
+		destroyIntro()
 		busy = false
 		setOpen(true)
 		refreshHeartbeat()
