@@ -8,7 +8,7 @@
 	  === 2. CONFIGURAÇÃO E THEMEMANAGER (paletas, cores, ajustes)
 	  === 3. UTILIDADES (componentes de base, rastreador de ponteiro)
 	  === 4. ESTADO
-	  === 5. GUI RAIZ E NOTIFICAÇÕES
+	  === 5. SALVAMENTO (cliente + diagnóstico)
 	  === 6. JANELA BASE (GUI raiz, topo, barra lateral, conteúdo)
 	  === 7. COMPONENTES (seção, texto, botão, alternar, controle deslizante, campo de texto)
 	  === 8. MÓDULOS (recursos ligáveis e desligáveis)
@@ -22,8 +22,9 @@
 	componentes pegam as cores de THEME pelo nome do papel (R("Accent"), R("Bg"), ...), e
 	ThemeManager.apply() recolore tudo o que foi registrado, sem comparar cores antigas.
 
-	SALVAMENTO: removido nesta versão (será reconsiderado numa atualização futura). As
-	preferências valem só nesta sessão.
+	SALVAMENTO: o DataStore existe só no servidor. Este arquivo envia e recebe valores pelos
+	RemoteFunctions "Load" e "Save" em ReplicatedStorage/HyraHubRemotes. Sem o Script de
+	servidor, as preferências valem só nesta sessão.
 ]]
 
 ----------------------------------------------------------------------
@@ -35,6 +36,7 @@ local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local GuiService = game:GetService("GuiService")
 local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService = game:GetService("HttpService")
 local Stats = game:GetService("Stats")
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -54,13 +56,12 @@ local CONFIG = {
 	Name = "HYRA HUB",
 	Version = "1.0",
 	Edition = "UNIVERSAL",
-	-- Identificador do build (fonte única; aparece na aba Info e no Output). Mude a cada versão publicada.
-	Build = "2026-12-19.a1",
 	ToggleKey = Enum.KeyCode.RightShift,
 	SplashTime = 2.6,
 	WindowHeight = 380,
 	WideWidth = 620, -- layout normal (barra lateral com nomes)
 	CompactWidth = 440, -- layout compacto (barra lateral só com ícones)
+	SaveMode = "server", -- "server" (permanente, precisa do Script de servidor) | "session"
 	-- Criador mostrado na abertura. UserId (número) carrega o avatar oficial do Roblox;
 	-- Avatar ("rbxassetid://ID") usa uma imagem sua. 0 / vazio = sem avatar (usa marcador).
 	Creator = { Name = "zyKyrazx", UserId = 0, Avatar = "" },
@@ -70,19 +71,11 @@ local CONFIG = {
 	-- o hub abre em qualquer experiência, mas só como interface (sem integrações de gameplay).
 	AuthorizedUniverseIds = {},
 }
-print("[HyraHub] " .. CONFIG.Name .. " " .. CONFIG.Version .. " build " .. CONFIG.Build)
 
 -- >>> IDs DOS ÍCONES (opcional): "rbxassetid://NUMERO" dos PNGs brancos de assets/icons_png.
 -- Vazio = o ícone é desenhado pelo próprio script (ICON_SHAPES), já na cor do tema.
 -- Logo: use o PNG BRANCO (assets/logo/logo_hyra_white_*.png) com CONFIG.LogoTint = true.
 -- Se usar ID para Minimizar, use também para Expandir (o botão troca os dois).
--- Mapa chave -> arquivo PNG (pasta Hyra_Icons/icons_png, brancos 256x256 com alfa real):
---   Inicio=icon_home  Progressao=icon_progress  Bosses=icon_crown  Items=icon_swords
---   Fruits=icon_fruit  Ferramentas=icon_timer  Modulos=icon_modules  Aparencia=icon_palette
---   Config=icon_settings  Info=icon_info  Fechar=icon_close  Minimizar=icon_minimize
---   Expandir=icon_maximize  Sucesso=icon_confirm  Erro=icon_close
--- O Roblox não lê arquivos do disco: envie os PNGs em Creator Hub e cole aqui o "rbxassetid://ID".
--- Enquanto o ID estiver vazio, o script desenha a forma equivalente de ICON_SHAPES (abaixo).
 local ICONS = {
 	Logo = "",
 	Inicio = "",
@@ -109,17 +102,16 @@ local ICON_SHAPES = {
 	Inicio = { {"pl", 10, 32, 32, 12, 54, 32}, {"pl", 16, 28, 16, 52, 48, 52, 48, 28}, {"pl", 27, 52, 27, 38, 37, 38, 37, 52} },
 	Progressao = { {"rc", 10, 38, 12, 14, 2}, {"rc", 26, 28, 12, 24, 2}, {"rc", 42, 16, 12, 36, 2} },
 	Bosses = { {"pl", 10, 46, 10, 22, 22, 34, 32, 16, 42, 34, 54, 22, 54, 46, 10, 46} },
-	Items = { {"pl", 10, 10, 54, 54}, {"pl", 34, 50, 50, 34}, {"pl", 54, 10, 10, 54}, {"pl", 30, 50, 14, 34} }, -- espadas cruzadas
+	Items = { {"pl", 20, 14, 44, 14, 56, 28, 32, 54, 8, 28, 20, 14}, {"pl", 8, 28, 56, 28}, {"pl", 26, 28, 32, 54, 38, 28} },
 	Fruits = { {"pl", 32, 56, 24, 37.5, 22.2, 36, 20.6, 34.2, 19.4, 32.1, 18.6, 29.9, 18.1, 27.6, 18, 25.3, 18.3, 22.9, 19.1, 20.7, 20.1, 18.6, 21.5, 16.7, 23.3, 15.1, 25.2, 13.8, 27.4, 12.8, 29.6, 12.2, 32, 12, 34.4, 12.2, 36.6, 12.8, 38.8, 13.8, 40.7, 15.1, 42.5, 16.7, 43.9, 18.6, 44.9, 20.7, 45.7, 22.9, 46, 25.3, 45.9, 27.6, 45.4, 29.9, 44.6, 32.1, 43.4, 34.2, 41.8, 36, 40, 37.5, 32, 56}, {"ci", 32, 26, 5} },
 	Ferramentas = { {"ci", 32, 36, 18}, {"pl", 32, 36, 32, 25}, {"pl", 32, 36, 40, 40}, {"pl", 26, 9, 38, 9}, {"pl", 32, 9, 32, 18} },
-	Modulos = { {"pl", 32, 8, 52, 20, 52, 44, 32, 56, 12, 44, 12, 20, 32, 8}, {"pl", 12, 20, 32, 32, 52, 20}, {"pl", 32, 32, 32, 56} }, -- cubo
-	Aparencia = { {"ci", 32, 32, 22}, {"dt", 22, 28}, {"dt", 32, 21}, {"dt", 42, 28}, {"dt", 43, 40} }, -- paleta
-	AparenciaGota = { {"pl", 32, 8, 45.5, 29.5, 46.4, 31, 47, 32.5, 47.5, 34.2, 47.9, 35.8, 48, 37.5, 48, 39.2, 47.7, 40.9, 47.3, 42.6, 46.8, 44.2, 46, 45.7, 45.1, 47.2, 44.1, 48.5, 42.9, 49.7, 41.6, 50.8, 40.1, 51.8, 38.6, 52.6, 37, 53.2, 35.4, 53.6, 33.7, 53.9, 32, 54, 30.3, 53.9, 28.6, 53.6, 27, 53.2, 25.4, 52.6, 23.9, 51.8, 22.4, 50.8, 21.1, 49.7, 19.9, 48.5, 18.9, 47.2, 18, 45.7, 17.2, 44.2, 16.7, 42.6, 16.3, 40.9, 16, 39.2, 16, 37.5, 16.1, 35.8, 16.5, 34.2, 17, 32.5, 17.6, 31, 18.5, 29.5, 32, 8} },
+	Modulos = { {"rc", 10, 10, 18, 18, 4}, {"rc", 36, 10, 18, 18, 4}, {"rc", 10, 36, 18, 18, 4}, {"rc", 36, 36, 18, 18, 4} },
+	Aparencia = { {"pl", 32, 8, 45.5, 29.5, 46.4, 31, 47, 32.5, 47.5, 34.2, 47.9, 35.8, 48, 37.5, 48, 39.2, 47.7, 40.9, 47.3, 42.6, 46.8, 44.2, 46, 45.7, 45.1, 47.2, 44.1, 48.5, 42.9, 49.7, 41.6, 50.8, 40.1, 51.8, 38.6, 52.6, 37, 53.2, 35.4, 53.6, 33.7, 53.9, 32, 54, 30.3, 53.9, 28.6, 53.6, 27, 53.2, 25.4, 52.6, 23.9, 51.8, 22.4, 50.8, 21.1, 49.7, 19.9, 48.5, 18.9, 47.2, 18, 45.7, 17.2, 44.2, 16.7, 42.6, 16.3, 40.9, 16, 39.2, 16, 37.5, 16.1, 35.8, 16.5, 34.2, 17, 32.5, 17.6, 31, 18.5, 29.5, 32, 8} },
 	Config = { {"ci", 32, 32, 14}, {"pl", 46, 32, 55, 32}, {"pl", 41.9, 41.9, 48.3, 48.3}, {"pl", 32, 46, 32, 55}, {"pl", 22.1, 41.9, 15.7, 48.3}, {"pl", 18, 32, 9, 32}, {"pl", 22.1, 22.1, 15.7, 15.7}, {"pl", 32, 18, 32, 9}, {"pl", 41.9, 22.1, 48.3, 15.7}, {"ci", 32, 32, 5} },
 	Info = { {"ci", 32, 32, 22}, {"pl", 32, 30, 32, 44}, {"dt", 32, 21} },
 	Fechar = { {"pl", 16, 16, 48, 48}, {"pl", 48, 16, 16, 48} },
 	Minimizar = { {"pl", 14, 32, 50, 32} },
-	Expandir = { {"pl", 10, 24, 10, 10, 24, 10}, {"pl", 40, 10, 54, 10, 54, 24}, {"pl", 54, 40, 54, 54, 40, 54}, {"pl", 24, 54, 10, 54, 10, 40} }, -- maximizar
+	Expandir = { {"pl", 14, 32, 50, 32}, {"pl", 32, 14, 32, 50} },
 	Aviso = { {"pl", 32, 10, 56, 52, 8, 52, 32, 10}, {"pl", 32, 24, 32, 38}, {"dt", 32, 45} },
 	Erro = { {"ci", 32, 32, 22}, {"pl", 24, 24, 40, 40}, {"pl", 40, 24, 24, 40} },
 	Sucesso = { {"ci", 32, 32, 22}, {"pl", 21, 33, 29, 41, 44, 25} },
@@ -771,7 +763,7 @@ local userScale = 1
 local currentTab
 local compactLayout = false
 
-local values = {} -- chave -> valor atual (usado pelo código de configuração e pelas listas)
+local values = {} -- chave -> valor (é isto que é salvo)
 local registry = {} -- chave -> { Type, Set, Default, NoReset }
 local searchables = {} -- página -> { { frame, key, section, dyn } }
 local tabs = {}
@@ -785,8 +777,10 @@ local AP = {}
 local Trk = {}
 
 ----------------------------------------------------------------------
--- === 5. GUI RAIZ E NOTIFICAÇÕES
--- (o salvamento foi removido nesta versão)
+-- === 5. SALVAMENTO (cliente)
+-- Fluxo: componentes -> values -> Save.queue() -> (1,5 s) -> RemoteFunction "Save"
+--        -> Script do servidor -> DataStore. Ao entrar: Save.load().
+-- "Permanente" só quando o servidor respondeu.
 ----------------------------------------------------------------------
 for _, name in ipairs({ "HyraHub", "KyraHub" }) do
 	local old = playerGui:FindFirstChild(name)
@@ -836,6 +830,128 @@ local function notify(text, kind)
 			toast:Destroy()
 		end
 	end)
+end
+
+local Save = {
+	folder = nil,
+	loadRemote = nil,
+	saveRemote = nil,
+	permanent = false,
+	queued = false,
+	note = nil,
+	lastLoad = "ainda não carregou",
+	lastSend = "nenhum envio",
+	labels = {},
+}
+
+function Save.diagText()
+	local lines = {
+		"Versão: " .. CONFIG.Name .. " " .. CONFIG.Version,
+		"Modo: " .. CONFIG.SaveMode,
+		"Permanente: " .. (Save.permanent and "SIM (servidor respondeu)" or "NÃO (somente nesta sessão)"),
+	}
+	if Save.note then
+		table.insert(lines, "Aviso: " .. Save.note)
+	end
+	table.insert(lines, "Último carregamento: " .. Save.lastLoad)
+	table.insert(lines, "Último envio: " .. Save.lastSend)
+	table.insert(
+		lines,
+		"Ambiente: " .. (RunService:IsStudio() and "Studio" or "jogo publicado")
+			.. " | Toque: " .. tostring(UserInputService.TouchEnabled)
+	)
+	return table.concat(lines, "\n")
+end
+
+function Save.refreshLabels()
+	for _, l in ipairs(Save.labels) do
+		l.Text = Save.diagText()
+	end
+end
+
+function Save.init()
+	Save.inited = true
+	if CONFIG.SaveMode ~= "server" then
+		Save.note = "modo sessão: sem Script de servidor, nada é gravado entre sessões"
+		return
+	end
+	local folder = ReplicatedStorage:WaitForChild("HyraHubRemotes", 6)
+	if not folder then
+		Save.note = "HyraHubRemotes não encontrado: o Script do servidor não está instalado ou ativo"
+		warn("[HYRA HUB] " .. Save.note)
+		return
+	end
+	Save.folder = folder
+	Save.loadRemote = folder:WaitForChild("Load", 4)
+	Save.saveRemote = folder:WaitForChild("Save", 4)
+	Save.permanent = Save.loadRemote ~= nil and Save.saveRemote ~= nil
+	if not Save.permanent then
+		Save.note = "RemoteFunctions Load/Save não encontradas"
+	end
+end
+
+function Save.send(silent)
+	if not Save.permanent then
+		if not silent then
+			notify("Somente nesta sessão: nada é gravado", "Aviso")
+		end
+		return
+	end
+	task.spawn(function()
+		local ok, accepted, err = pcall(function()
+			return Save.saveRemote:InvokeServer(values)
+		end)
+		local stamp = os.date("%H:%M:%S")
+		if ok and accepted == true then
+			Save.lastSend = stamp .. " aceito pelo servidor"
+				.. (err and (" | último erro de gravação: " .. tostring(err)) or "")
+			notify("Configurações salvas", "Sucesso")
+		else
+			Save.lastSend = stamp .. " FALHOU: " .. tostring(ok and err or accepted)
+			notify("Falha ao salvar", "Erro")
+		end
+		Save.refreshLabels()
+	end)
+end
+
+function Save.queue()
+	if not Save.permanent or Save.queued then
+		return
+	end
+	Save.queued = true
+	task.delay(1.5, function()
+		Save.queued = false
+		Save.send(true)
+	end)
+end
+
+function Save.load()
+	if not Save.permanent then
+		return false
+	end
+	local ok, success, data = pcall(function()
+		return Save.loadRemote:InvokeServer()
+	end)
+	local stamp = os.date("%H:%M:%S")
+	if not ok then
+		Save.lastLoad = stamp .. " erro: " .. tostring(success)
+	elseif success ~= true or typeof(data) ~= "table" then
+		Save.lastLoad = stamp .. " servidor recusou: " .. tostring(data)
+	else
+		local n = 0
+		for key, v in pairs(data) do
+			local c = registry[key]
+			if c and typeof(v) == c.Type then
+				c.Set(v, "load")
+				n += 1
+			end
+		end
+		Save.lastLoad = stamp .. " OK (" .. n .. " valores aplicados)"
+		Save.refreshLabels()
+		return true
+	end
+	Save.refreshLabels()
+	return false
 end
 
 ----------------------------------------------------------------------
@@ -1353,6 +1469,9 @@ local function addToggle(page, o)
 		if mode ~= "init" and o.Callback then
 			safe(o.Callback, state, mode)
 		end
+		if mode == "user" or mode == "reset" then
+			Save.queue()
+		end
 	end
 	row.MouseButton1Click:Connect(function()
 		set(not state, "user")
@@ -1446,6 +1565,9 @@ local function buildSlider(page, o)
 		if mode ~= "init" and o.Callback then
 			safe(o.Callback, value, mode)
 		end
+		if mode == "user" or mode == "reset" then
+			Save.queue()
+		end
 	end
 
 	local function fromInput(input)
@@ -1474,7 +1596,7 @@ local function buildSlider(page, o)
 	end
 end
 
--- Controle deslizante com chave registrada
+-- Controle deslizante com chave salva (registro)
 local function addSlider(page, o)
 	local row, set, get = buildSlider(page, o)
 	registry[o.Key] = { Type = "number", Set = set, Default = o.Default or o.Min, NoReset = o.NoReset }
@@ -1485,7 +1607,7 @@ local function addSlider(page, o)
 	return set
 end
 
--- Campo de texto (uma linha ou várias). Aplica ao sair do campo (FocusLost).
+-- Campo de texto (uma linha ou várias). Salva ao sair do campo (FocusLost).
 local function addTextField(page, o)
 	local multi = o.Multi == true
 	local maxLen = o.MaxLen or 200
@@ -1524,9 +1646,13 @@ local function addTextField(page, o)
 
 	local function set(v, mode)
 		local text = string.sub(tostring(v or ""), 1, maxLen)
+		local changed = values[o.Key] ~= text
 		values[o.Key] = text
 		if box.Text ~= text then
 			box.Text = text
+		end
+		if (mode == "user" and changed) or (mode == "reset" and changed) then
+			Save.queue()
 		end
 		if Trk.onChange then
 			Trk.onChange()
@@ -1628,6 +1754,9 @@ local function setModuleState(def, on, mode)
 	end
 	if mode ~= "init" then
 		values["mod_" .. def.Id] = on
+	end
+	if mode == "user" then
+		Save.queue()
 	end
 	if Trk.onChange then
 		Trk.onChange()
@@ -1840,6 +1969,7 @@ local function refreshHome()
 		"Experiência: " .. (Experience.name or "identificando...") .. " · universo " .. tostring(Experience.universeId),
 		"Compatibilidade: " .. Experience.statusText(),
 		"Módulos: " .. active .. " ativos, " .. ready .. " compatíveis, " .. #ModuleRegistry .. " registrados",
+		"Salvamento: " .. (Save.permanent and "servidor" or "somente nesta sessão"),
 	}
 	if #blocked > 0 then
 		table.insert(lines, "Indisponíveis: " .. table.concat(blocked, "; "))
@@ -1932,8 +2062,11 @@ local function encodeItems(list)
 	return HttpService:JSONEncode(list)
 end
 
-local function saveItems()
+local function saveItems(silent)
 	values.prog_items = encodeItems(progItems)
+	if not silent then
+		Save.queue()
+	end
 end
 
 local function renderChecklist()
@@ -2096,6 +2229,9 @@ registry.prog_items = {
 		progItems = clean
 		values.prog_items = encodeItems(clean)
 		renderChecklist()
+		if mode == "user" then
+			Save.queue()
+		end
 	end,
 }
 values.prog_items = "[]"
@@ -2105,7 +2241,7 @@ end -- fim do bloco Progressão
 
 -- RASTREADORES MANUAIS (Chefes e Eventos, Itens e Equipamentos, Frutas e Locais) -----
 -- Listas preenchidas pelo jogador. O hub não traz nomes, requisitos nem locais do jogo:
--- só registra o que você digita (valem só nesta sessão).
+-- só registra o que você digita e salva junto com as demais preferências.
 do -- bloco rastreadores (locais isolados)
 local function buildTracker(cfg)
 	local page = createTab(cfg.Id, cfg.Title, cfg.Order, cfg.Icon)
@@ -2187,6 +2323,7 @@ local function buildTracker(cfg)
 
 	local function commit()
 		values[cfg.Key] = encode()
+		Save.queue()
 		render()
 		if Trk.onChange then
 			Trk.onChange()
@@ -2345,6 +2482,9 @@ local function buildTracker(cfg)
 			render()
 			if Trk.onChange then
 				Trk.onChange()
+			end
+			if mode == "user" then
+				Save.queue()
 			end
 		end,
 	}
@@ -2731,6 +2871,30 @@ end -- fim do bloco Aparência
 
 -- CONFIG --------------------------------------------------------------
 local pgConfig = createTab("Config", "Config", 9, "Config")
+addSection(pgConfig, "Salvamento no servidor")
+addButton(pgConfig, {
+	Name = "Salvar agora",
+	Desc = "Envia as configurações ao servidor.",
+	Button = "Salvar",
+	Callback = function()
+		Save.send(false)
+	end,
+})
+addButton(pgConfig, {
+	Name = "Carregar salvas",
+	Desc = "Aplica o que está salvo no servidor.",
+	Button = "Carregar",
+	Callback = function()
+		if not Save.permanent then
+			notify("Somente nesta sessão: nada a carregar", "Aviso")
+		elseif Save.load() then
+			notify("Configurações carregadas", "Sucesso")
+		else
+			notify("Falha ao carregar (veja Info)", "Erro")
+		end
+	end,
+})
+
 addSection(pgConfig, "Código de configuração (sem servidor)")
 addInfo(pgConfig, "Gere o código, copie o texto e guarde onde quiser. Para restaurar, cole e toque em Aplicar.")
 local codeRow = new("Frame", {
@@ -2821,18 +2985,20 @@ addSection(pgInfo, "Sobre")
 addInfo(
 	pgInfo,
 	CONFIG.Name .. " " .. CONFIG.Version
-		.. "\nBuild: " .. CONFIG.Build
 		.. "\nCriador: " .. CONFIG.Creator.Name
 		.. "\nInterface universal para experiências Roblox próprias ou autorizadas. Não executa automação de combate, farm, movimento nem teleporte."
 )
 addSection(pgInfo, "Compatibilidade")
 local compatLbl = addInfo(pgInfo, "")
+addSection(pgInfo, "Diagnóstico de salvamento")
+table.insert(Save.labels, addInfo(pgInfo, ""))
 addSection(pgInfo, "Assets")
 local assetLbl = addInfo(pgInfo, "")
 addSection(pgInfo, "Dependências")
 addInfo(
 	pgInfo,
-	"• Serviços do Roblox: Players, TweenService, UserInputService, RunService, GuiService, HttpService, MarketplaceService, Stats, Lighting.\n"
+	"• Serviços do Roblox: Players, TweenService, UserInputService, RunService, GuiService, HttpService, MarketplaceService, ReplicatedStorage, Stats, Lighting.\n"
+		.. "• Opcional: ReplicatedStorage/HyraHubRemotes com as RemoteFunctions Load e Save (Script de servidor) para salvar entre sessões.\n"
 		.. "• Opcional: IDs de imagem em ICONS e CONFIG.Creator. Sem eles, o script desenha ícones e logo internamente."
 )
 addSection(pgInfo, "Créditos e licenças")
@@ -2933,7 +3099,7 @@ function ThemeManager.apply()
 	end
 end
 
--- Grava o estado do tema em values (usado pelo código de configuração)
+-- Grava o estado do tema em values (vai para o salvamento e para o código)
 function ThemeManager.saveValues()
 	local st = ThemeManager.state
 	values.theme_preset = st.preset
@@ -2960,6 +3126,9 @@ function ThemeManager.commit(mode, fromEditor)
 	end
 	for name, mark in pairs(AP.presetMarks or {}) do
 		mark.Transparency = (name == ThemeManager.state.preset) and 0 or 1
+	end
+	if mode == "user" then
+		Save.queue()
 	end
 end
 
@@ -3429,7 +3598,7 @@ task.spawn(function()
 			BorderSizePixel = 0,
 			ZIndex = 7,
 		})
-		local stages = { interface = false, experience = false }
+		local stages = { interface = false, save = false, prefs = false, experience = false }
 		local function mark(stage, line)
 			if stages[stage] then
 				return
@@ -3441,7 +3610,7 @@ task.spawn(function()
 					n += 1
 				end
 			end
-			tween(barFill, 0.35, { Size = UDim2.fromScale(n / 2, 1) })
+			tween(barFill, 0.35, { Size = UDim2.fromScale(n / 4, 1) })
 			if line then
 				say(line)
 			end
@@ -3521,6 +3690,30 @@ task.spawn(function()
 				say("> " .. Experience.statusText())
 			end
 		end)
+		Save.init()
+		mark("save", Save.permanent and "> salvamento: servidor" or "> salvamento: somente sessão")
+		Save.refreshLabels()
+
+		local loaded = false
+		local loadDone = not Save.permanent
+		if Save.permanent then
+			task.spawn(function()
+				loaded = Save.load()
+				loadDone = true
+			end)
+			local t0 = os.clock()
+			while not loadDone and os.clock() - t0 < 8 and not skipped do
+				task.wait(0.1)
+			end
+		end
+		if not Save.permanent then
+			mark("prefs", "> preferências: padrão da sessão")
+		elseif loaded then
+			mark("prefs", "> preferências carregadas (tema " .. (PRESETS[ThemeManager.state.preset] and PRESETS[ThemeManager.state.preset].label or "?") .. ")")
+		elseif loadDone then
+			mark("prefs", "> preferências: não foi possível carregar")
+		end
+
 		-- Tempo mínimo de exibição; termina antes se o jogador pular ou desligar a animação
 		while alive and not skipped do
 			local elapsed = os.clock() - tStart
@@ -3554,6 +3747,10 @@ task.spawn(function()
 		busy = false
 		setOpen(true)
 		refreshHeartbeat()
+		Save.refreshLabels()
+		if Save.permanent and loadDone and not loaded then
+			notify("Não foi possível carregar as configurações", "Erro")
+		end
 	end)
 
 	if not ok then
@@ -3567,6 +3764,13 @@ task.spawn(function()
 		if old then
 			old:Destroy()
 		end
+		if not Save.inited then
+			Save.init()
+		end
+		if Save.permanent then
+			pcall(Save.load)
+		end
+		Save.refreshLabels()
 		busy = false
 		setOpen(true)
 		refreshHeartbeat()
