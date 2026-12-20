@@ -64,7 +64,7 @@ local CONFIG = {
 	CompactWidth = 440, -- layout compacto (barra lateral só com ícones)
 	-- Criador mostrado na abertura. UserId (número) carrega o avatar oficial do Roblox;
 	-- Avatar ("rbxassetid://ID") usa uma imagem sua. 0 / vazio = sem avatar (usa marcador).
-	Creator = { Name = "zyKyrazx", UserId = 0, Avatar = "" },
+	Creator = { Name = "zyKyrazx", Role = "Criador", UserId = 0, Avatar = "" },
 	-- true = a logo enviada é a versão BRANCA (o tema a recolore); false = usa as cores da imagem.
 	LogoTint = true,
 	-- UniverseId das experiências que VOCÊ verificou e autorizou. Vazio por padrão:
@@ -198,8 +198,8 @@ local function darkPreset(label, accent, extra)
 		Border = rgb(48, 48, 55),
 		Off = rgb(50, 50, 56),
 		Text = rgb(245, 245, 247),
-		SubText = rgb(200, 200, 206),
-		Muted = rgb(130, 130, 138),
+		SubText = rgb(218, 218, 224),
+		Muted = rgb(152, 152, 160),
 		OnAccent = rgb(255, 255, 255),
 		Accent = accent,
 	}
@@ -464,7 +464,7 @@ function Icons.draw(box, key, size, role)
 		return
 	end
 	local k = size / 64
-	local w = math.max(1.5, 5 * k)
+	local w = math.max(2, 6 * k)
 	local function line(x1, y1, x2, y2)
 		local dx, dy = (x2 - x1) * k, (y2 - y1) * k
 		local f = new("Frame", {
@@ -509,7 +509,7 @@ function Icons.draw(box, key, size, role)
 			s.Parent = r
 			table.insert(parts, { inst = s, prop = "Color" })
 		elseif kind == "dt" then
-			local d = w * 1.1
+			local d = w * 1.5
 			local f = new("Frame", {
 				Parent = box,
 				AnchorPoint = Vector2.new(0.5, 0.5),
@@ -1099,7 +1099,7 @@ new("Frame", {
 })
 local tabList = new("ScrollingFrame", {
 	Parent = sidebar,
-	Size = UDim2.new(1, 0, 1, -30),
+	Size = UDim2.new(1, 0, 1, -66),
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
 	ScrollBarThickness = 2,
@@ -1116,6 +1116,125 @@ local keyHint = label(sidebar, "Tecla: " .. CONFIG.ToggleKey.Name, 10, "Muted", 
 	Position = UDim2.new(0, 14, 1, -8),
 	Size = UDim2.new(1, -20, 0, 16),
 })
+
+-- Perfil do criador: fica fixo na base da barra lateral (a lista de abas rola acima dele).
+-- Avatar do Roblox quando disponível; senão, a inicial do nome. Botão de configurações abre a aba Config.
+local layoutSidebar
+do
+	local PROFILE_H = { wide = 50, compact = 76 }
+	local profile = new("Frame", {
+		Name = "Profile",
+		Parent = sidebar,
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 8, 1, -8),
+		Size = UDim2.new(1, -16, 0, PROFILE_H.wide),
+		BackgroundColor3 = R("Row"),
+		BorderSizePixel = 0,
+		ZIndex = 3,
+	}, { corner(10), stroke("Border", 1, 0) })
+	local avatarBox = new("Frame", {
+		Name = "Avatar",
+		Parent = profile,
+		Position = UDim2.fromOffset(8, 10),
+		Size = UDim2.fromOffset(30, 30),
+		BackgroundColor3 = R("AccentDeep"),
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		ZIndex = 4,
+	}, { round(), stroke("Highlight", 1.5, 0) })
+	local avatarInitial = label(avatarBox, string.upper(string.sub(CONFIG.Creator.Name, 1, 1)), 14, "AccentLight", Enum.Font.GothamBlack, {
+		Size = UDim2.fromScale(1, 1),
+		TextXAlignment = Enum.TextXAlignment.Center,
+		ZIndex = 5,
+	})
+	local avatarImg = new("ImageLabel", {
+		Parent = avatarBox,
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		ScaleType = Enum.ScaleType.Crop,
+		Visible = false,
+		ZIndex = 6,
+	})
+	local profileName = label(profile, CONFIG.Creator.Name, 11, "Text", Enum.Font.GothamBold, {
+		Position = UDim2.fromOffset(44, 10),
+		Size = UDim2.new(1, -78, 0, 15),
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 4,
+	})
+	local profileRole = label(profile, CONFIG.Creator.Role or "Criador", 10, "AccentLight", Enum.Font.GothamBold, {
+		Position = UDim2.fromOffset(44, 25),
+		Size = UDim2.new(1, -78, 0, 14),
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 4,
+	})
+	local gearBtn = new("TextButton", {
+		Name = "Settings",
+		Parent = profile,
+		AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -6, 0.5, 0),
+		Size = UDim2.fromOffset(26, 26),
+		BackgroundColor3 = R("RowHover"),
+		Text = "",
+		AutoButtonColor = false,
+		ZIndex = 4,
+	}, { corner(8) })
+	makeIcon(gearBtn, "Config", 16, "SubText", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.fromScale(0.5, 0.5),
+		ZIndex = 5,
+	})
+	hover(gearBtn, "RowHover", "Button")
+	ripple(gearBtn)
+	gearBtn.MouseButton1Click:Connect(function()
+		selectTab("Config")
+	end)
+
+	-- Avatar: imagem configurada > avatar do Roblox da conta do criador (por UserId ou pelo nome).
+	-- Se nada carregar, fica a inicial. Nunca usa o avatar de outra conta.
+	task.spawn(function()
+		local image = CONFIG.Creator.Avatar
+		if image == nil or image == "" then
+			local userId = CONFIG.Creator.UserId
+			if userId == 0 then
+				local okId, found = pcall(function()
+					return Players:GetUserIdFromNameAsync(CONFIG.Creator.Name)
+				end)
+				userId = okId and found or 0
+			end
+			if userId ~= 0 then
+				local okThumb, content, ready = pcall(function()
+					return Players:GetUserThumbnailAsync(userId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+				end)
+				if okThumb and content and content ~= "" and ready ~= false then
+					image = content
+				end
+			end
+		end
+		if image and image ~= "" and avatarImg.Parent then
+			avatarImg.Image = image
+			avatarImg.Visible = true
+			avatarInitial.Visible = false
+		end
+	end)
+
+	-- Layout largo (nomes) ou compacto (só avatar e engrenagem). Reserva espaço na lista de abas.
+	layoutSidebar = function(compact)
+		local h = compact and PROFILE_H.compact or PROFILE_H.wide
+		local hintOn = (not compact) and not UserInputService.TouchEnabled
+		profile.Position = UDim2.new(0, compact and 6 or 8, 1, -8)
+		profile.Size = UDim2.new(1, compact and -12 or -16, 0, h)
+		avatarBox.Position = compact and UDim2.fromOffset(7, 8) or UDim2.fromOffset(8, 10)
+		profileName.Visible = not compact
+		profileRole.Visible = not compact
+		gearBtn.AnchorPoint = compact and Vector2.new(0.5, 0) or Vector2.new(1, 0.5)
+		gearBtn.Position = compact and UDim2.new(0.5, 0, 0, 44) or UDim2.new(1, -6, 0.5, 0)
+		gearBtn.Size = compact and UDim2.fromOffset(30, 24) or UDim2.fromOffset(26, 26)
+		tabList.Size = UDim2.new(1, 0, 1, -(h + 16 + (hintOn and 16 or 0)))
+		keyHint.Visible = hintOn
+		keyHint.Position = UDim2.new(0, 14, 1, -(h + 12))
+	end
+	layoutSidebar(false)
+end
 
 -- Área de conteúdo: busca no topo e páginas abaixo
 local contentArea = new("Frame", {
@@ -1179,8 +1298,7 @@ local function styleTab(name, active, instant)
 		return
 	end
 	local dur = instant and 0 or 0.2
-	tween(t.bg, dur, { BackgroundTransparency = active and 0 or 1 })
-	tween(t.indicator, dur, { BackgroundTransparency = active and 0 or 1 })
+	tween(t.bg, dur, { BackgroundTransparency = active and 0.78 or 1 })
 	Icons.tint(t.icon, active and THEME.Text or THEME.Icon)
 	tween(t.name, dur, { TextColor3 = active and THEME.Text or THEME.SubText })
 end
@@ -1230,21 +1348,11 @@ local function createTab(id, title, order, iconKey)
 	local bg = new("Frame", {
 		Parent = btn,
 		Size = UDim2.fromScale(1, 1),
-		BackgroundColor3 = R("RowHover"),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		ZIndex = 1,
-	}, { corner(7) })
-	local indicator = new("Frame", {
-		Parent = btn,
-		AnchorPoint = Vector2.new(0, 0.5),
-		Position = UDim2.new(0, 0, 0.5, 0),
-		Size = UDim2.fromOffset(3, 18),
 		BackgroundColor3 = R("Accent"),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		ZIndex = 3,
-	}, { round() })
+		ZIndex = 1,
+	}, { corner(9) })
 	local icon = makeIcon(btn, iconKey, 20, "Icon", { Position = UDim2.fromOffset(11, 8), ZIndex = 3 })
 	local nameLbl = label(btn, title, 13, "SubText", Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(40, 0),
@@ -1275,7 +1383,7 @@ local function createTab(id, title, order, iconKey)
 		}),
 	})
 	searchables[page] = {}
-	tabs[id] = { button = btn, bg = bg, indicator = indicator, icon = icon, name = nameLbl, page = page }
+	tabs[id] = { button = btn, bg = bg, icon = icon, name = nameLbl, page = page }
 	btn.MouseButton1Click:Connect(function()
 		selectTab(id)
 	end)
@@ -2948,8 +3056,25 @@ local function refreshInfo()
 	elseif CONFIG.Creator.UserId ~= 0 then
 		avatar = "avatar do Roblox (UserId " .. CONFIG.Creator.UserId .. ")"
 	end
+	local imgOk, imgFail, imgWait, failNames = 0, 0, 0, {}
+	for key, id in pairs(ICONS) do
+		if key ~= "Logo" and id ~= "" then
+			local st = iconLoaded[id]
+			if st == true then
+				imgOk += 1
+			elseif st == false then
+				imgFail += 1
+				failNames[#failNames + 1] = key
+			else
+				imgWait += 1
+			end
+		end
+	end
+	table.sort(failNames)
 	assetLbl.Text = "Logo: " .. (ICONS.Logo ~= "" and "imagem (ID configurado)" or "símbolo interno (ID não configurado)")
 		.. "\nÍcones: " .. withId .. " de " .. total .. " com ID; os demais são desenhados pelo script"
+		.. "\nImagens PNG: " .. imgOk .. " carregadas, " .. imgFail .. " falharam, " .. imgWait .. " sem resposta"
+		.. (imgFail > 0 and ("\nDesenho por código no lugar de: " .. table.concat(failNames, ", ")) or "")
 		.. "\nAvatar do criador: " .. avatar
 end
 table.insert(Experience.listeners, refreshInfo)
@@ -2974,7 +3099,7 @@ local function applyLayout(compact)
 	end
 	versionBadge.Visible = not compact
 	editionLbl.Visible = not compact
-	keyHint.Visible = not compact
+	layoutSidebar(compact)
 end
 
 updateScale = function()
