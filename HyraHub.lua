@@ -203,6 +203,10 @@ local function darkPreset(label, accent, extra)
 		OnAccent = rgb(255, 255, 255),
 		Accent = accent,
 	}
+	-- Superfícies com um toque da cor do tema: preto avermelhado no tema principal, em vez de cinza neutro
+	for key, amount in pairs({ Bg = 0.05, Panel = 0.07, Sidebar = 0.08, Row = 0.09, RowHover = 0.12, Input = 0.05, Border = 0.14, Off = 0.10 }) do
+		p[key] = p[key]:Lerp(accent, amount)
+	end
 	for k, v in pairs(extra or {}) do
 		p[k] = v
 	end
@@ -454,7 +458,11 @@ local function label(parent, text, size, role, font, extra)
 end
 
 -- Ícones: usa o PNG (ICONS[chave]) se houver ID; senão desenha a forma de ICON_SHAPES com Frames.
-local Icons = { parts = setmetatable({}, { __mode = "k" }), images = setmetatable({}, { __mode = "k" }) }
+local Icons = {
+	parts = setmetatable({}, { __mode = "k" }),
+	images = setmetatable({}, { __mode = "k" }),
+	boxes = setmetatable({}, { __mode = "k" }), -- todas as caixas de ícone (para refazê-las após a correção)
+}
 
 function Icons.draw(box, key, size, role)
 	local parts = {}
@@ -538,9 +546,30 @@ end
 -- imagem falhar, o desenho por código. O ImageLabel é maior que a caixa porque o PNG tem margem
 -- transparente: assim o DESENHO ocupa o tamanho pedido e continua centralizado.
 local ICON_IMG_SCALE = 1.4
-local iconLoaded = {} -- id -> true (carregou) | false (falhou); evita repetir a verificação
+local ICON_WARN_COLOR = Color3.fromRGB(255, 176, 32) -- ponto âmbar: aparece SÓ quando um PNG falhou
+local iconLoaded = {} -- id -> true (carregou) | false (Failure permanente); evita repetir a verificação
+local iconStatus = {} -- id -> "Success" | "Failure" | "TimedOut" (resposta do Roblox; usado em Info -> Assets)
+local iconInfo = {} -- id -> { typeId, name } (consultado só para os PNGs que falharam)
+local iconAlias = {} -- id -> conteúdo corrigido (ID da IMAGEM quando o ID informado era de um Decal)
+
+-- Ícone desenhado por código porque o PNG falhou: recebe um ponto âmbar para a falha ficar visível
+local function markIconFailed(box, size)
+	local d = math.max(5, math.floor(size * 0.32))
+	new("Frame", {
+		Name = "FailMark",
+		Parent = box,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.fromScale(1, 0),
+		Size = UDim2.fromOffset(d, d),
+		BackgroundColor3 = ICON_WARN_COLOR,
+		BorderSizePixel = 0,
+		ZIndex = 20,
+	}, { round() })
+end
 
 local function buildIcon(box, key, size, role)
+	box:SetAttribute("IconKey", key)
+	Icons.boxes[box] = true
 	local id = ICONS[key]
 	if id and id ~= "" and iconLoaded[id] ~= false then
 		local px = math.floor(size * ICON_IMG_SCALE + 0.5)
@@ -552,12 +581,12 @@ local function buildIcon(box, key, size, role)
 			Size = UDim2.fromOffset(px, px),
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
-			Image = id,
+			Image = iconAlias[id] or id,
 			ImageColor3 = R(role),
 			ScaleType = Enum.ScaleType.Fit,
 		})
 		Icons.images[box] = img
-		if iconLoaded[id] == nil then
+		if iconStatus[id] == nil then
 			task.spawn(function()
 				-- Só cai no desenho por código se o Roblox informar Failure ou TimedOut explicitamente.
 				-- Sem resposta (API indisponível) a imagem simplesmente continua carregando.
@@ -567,16 +596,18 @@ local function buildIcon(box, key, size, role)
 						pcall(function()
 							if status == Enum.AssetFetchStatus.Success then
 								iconLoaded[id] = true
+								iconStatus[id] = "Success"
 							elseif status == Enum.AssetFetchStatus.Failure then
 								iconLoaded[id] = false
+								iconStatus[id] = "Failure"
 								failedNow = true
 							elseif status == Enum.AssetFetchStatus.TimedOut then
-								failedNow = true -- pode funcionar depois: não marca como falha permanente
+								iconStatus[id] = "TimedOut" -- pode funcionar depois: sem falha permanente
+								failedNow = true
 							end
 						end)
 					end)
 				end)
-				-- Falhou: troca esta imagem pelo desenho por código, mantendo a cor atual
 				if failedNow and img.Parent == box then
 					local color = img.ImageColor3
 					img:Destroy()
@@ -585,11 +616,15 @@ local function buildIcon(box, key, size, role)
 					end
 					Icons.draw(box, key, size, role)
 					Icons.tint(box, color)
+					markIconFailed(box, size)
 				end
 			end)
 		end
 	else
 		Icons.draw(box, key, size, role)
+		if id and id ~= "" then
+			markIconFailed(box, size) -- tem ID, mas já se sabe que falhou
+		end
 	end
 end
 
@@ -906,7 +941,7 @@ local function notify(text, kind)
 		Size = UDim2.fromOffset(290, 38),
 		BackgroundColor3 = R("Panel"),
 		ZIndex = 60,
-	}, { corner(9), stroke("Accent", 1.5, 0.15) })
+	}, { corner(10), stroke("Accent", 1.5, 0.15) })
 	currentToast = toast
 	makeIcon(toast, kind or "Sucesso", 18, "AccentLight", { Position = UDim2.fromOffset(9, 10), ZIndex = 61 })
 	label(toast, text, 13, "Text", Enum.Font.GothamBold, {
@@ -1003,7 +1038,7 @@ local windowBg = new("Frame", {
 	BackgroundColor3 = R("Panel"),
 	BorderSizePixel = 0,
 	ZIndex = 1,
-}, { corner(12) })
+}, { corner(12), stroke("Accent", 1.5, 0.55) })
 
 -- Cabeçalho
 local topbar = new("Frame", {
@@ -1167,6 +1202,17 @@ do
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		ZIndex = 4,
 	})
+	local menuHeader = new("Frame", {
+		Name = "MenuHeader",
+		Parent = tabList,
+		LayoutOrder = 0,
+		Size = UDim2.new(1, 0, 0, 22),
+		BackgroundTransparency = 1,
+	})
+	label(menuHeader, "MENU", 10, "Muted", Enum.Font.GothamBlack, {
+		Position = UDim2.fromOffset(10, 4),
+		Size = UDim2.new(1, -10, 0, 14),
+	})
 	local gearBtn = new("TextButton", {
 		Name = "Settings",
 		Parent = profile,
@@ -1226,6 +1272,7 @@ do
 		avatarBox.Position = compact and UDim2.fromOffset(7, 8) or UDim2.fromOffset(8, 10)
 		profileName.Visible = not compact
 		profileRole.Visible = not compact
+		menuHeader.Visible = not compact
 		gearBtn.AnchorPoint = compact and Vector2.new(0.5, 0) or Vector2.new(1, 0.5)
 		gearBtn.Position = compact and UDim2.new(0.5, 0, 0, 44) or UDim2.new(1, -6, 0.5, 0)
 		gearBtn.Size = compact and UDim2.fromOffset(30, 24) or UDim2.fromOffset(26, 26)
@@ -1352,7 +1399,7 @@ local function createTab(id, title, order, iconKey)
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		ZIndex = 1,
-	}, { corner(9) })
+	}, { corner(10) })
 	local icon = makeIcon(btn, iconKey, 20, "Icon", { Position = UDim2.fromOffset(11, 8), ZIndex = 3 })
 	local nameLbl = label(btn, title, 13, "SubText", Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(40, 0),
@@ -1419,7 +1466,17 @@ local function addSection(page, text)
 		Size = UDim2.new(1, 0, 0, 24),
 		BackgroundTransparency = 1,
 	})
-	label(f, string.upper(text), 11, "AccentLight", Enum.Font.GothamBlack, { Size = UDim2.new(1, 0, 1, -3) })
+	new("Frame", {
+		Parent = f,
+		Position = UDim2.fromOffset(0, 4),
+		Size = UDim2.fromOffset(3, 12),
+		BackgroundColor3 = R("Accent"),
+		BorderSizePixel = 0,
+	}, { round() })
+	label(f, string.upper(text), 11, "AccentLight", Enum.Font.GothamBlack, {
+		Position = UDim2.fromOffset(10, 0),
+		Size = UDim2.new(1, -10, 1, -3),
+	})
 	new("Frame", {
 		Parent = f,
 		Position = UDim2.new(0, 0, 1, -1),
@@ -1450,7 +1507,7 @@ local function addButton(page, o)
 		LayoutOrder = nextOrder(page),
 		Size = UDim2.new(1, 0, 0, 56),
 		BackgroundColor3 = R("Row"),
-	}, { corner(9), stroke("Border", 1, 0.3) })
+	}, { corner(10), stroke("Border", 1, 0.15) })
 
 	label(row, o.Name, 14, "Text", Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(14, 9),
@@ -1502,8 +1559,8 @@ local function addToggle(page, o)
 		BackgroundColor3 = R("Row"),
 		Text = "",
 		AutoButtonColor = false,
-	}, { corner(9) })
-	local rowStroke = stroke("Border", 1, 0.3)
+	}, { corner(10) })
+	local rowStroke = stroke("Border", 1, 0.15)
 	rowStroke.Parent = row
 
 	label(row, o.Name, 14, "Text", Enum.Font.GothamBold, {
@@ -1577,7 +1634,7 @@ local function buildSlider(page, o)
 		LayoutOrder = nextOrder(page),
 		Size = UDim2.new(1, 0, 0, 64),
 		BackgroundColor3 = R("Row"),
-	}, { corner(9), stroke("Border", 1, 0.3) })
+	}, { corner(10), stroke("Border", 1, 0.15) })
 
 	label(row, o.Name, 14, "Text", Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(14, 8),
@@ -1689,7 +1746,7 @@ local function addTextField(page, o)
 		LayoutOrder = nextOrder(page),
 		Size = UDim2.new(1, 0, 0, multi and 104 or 58),
 		BackgroundColor3 = R("Row"),
-	}, { corner(9), stroke("Border", 1, 0.3) })
+	}, { corner(10), stroke("Border", 1, 0.15) })
 
 	label(row, o.Name, 14, "Text", Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(14, 8),
@@ -1920,7 +1977,7 @@ local function infoCard(order, title)
 		Parent = grid,
 		LayoutOrder = order,
 		BackgroundColor3 = R("Row"),
-	}, { corner(9), stroke("Border", 1, 0.3) })
+	}, { corner(10), stroke("Border", 1, 0.15) })
 	label(c, title, 11, "Muted", Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(12, 8),
 		Size = UDim2.new(1, -24, 0, 14),
@@ -1951,7 +2008,7 @@ local function statCard(title)
 		Parent = statsRow,
 		Size = UDim2.new(1 / 3, -6, 1, 0),
 		BackgroundColor3 = R("Row"),
-	}, { corner(9), stroke("Border", 1, 0.3) })
+	}, { corner(10), stroke("Border", 1, 0.15) })
 	label(c, title, 11, "SubText", Enum.Font.GothamBold, {
 		Position = UDim2.fromOffset(12, 8),
 		Size = UDim2.new(1, -24, 0, 14),
@@ -2146,19 +2203,19 @@ local function renderChecklist()
 			LayoutOrder = i,
 			Size = UDim2.new(1, 0, 0, 38),
 			BackgroundColor3 = R("Row"),
-		}, { corner(8), stroke("Border", 1, 0.3) })
+		}, { corner(8), stroke("Border", 1, 0.15) })
 
 		local box = new("TextButton", {
 			Parent = row,
 			Position = UDim2.fromOffset(10, 9),
 			Size = UDim2.fromOffset(20, 20),
 			BackgroundColor3 = it.d and R("Accent") or R("Input"),
-			Text = it.d and "x" or "",
-			TextColor3 = R("OnAccent"),
-			Font = Enum.Font.GothamBlack,
-			TextSize = 13,
+			Text = "",
 			AutoButtonColor = false,
 		}, { corner(5), stroke("Muted", 1, 0.2) })
+		if it.d then
+			makeIcon(box, "Sucesso", 14, "OnAccent", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+		end
 		box.MouseButton1Click:Connect(function()
 			it.d = not it.d
 			saveItems()
@@ -2403,18 +2460,18 @@ local function buildTracker(cfg)
 				LayoutOrder = i,
 				Size = UDim2.new(1, 0, 0, 38),
 				BackgroundColor3 = R("Row"),
-			}, { corner(8), stroke("Border", 1, 0.3) })
+			}, { corner(8), stroke("Border", 1, 0.15) })
 			local chk = new("TextButton", {
 				Parent = row,
 				Position = UDim2.fromOffset(10, 9),
 				Size = UDim2.fromOffset(20, 20),
 				BackgroundColor3 = it.d and R("Accent") or R("Input"),
-				Text = it.d and "x" or "",
-				TextColor3 = R("OnAccent"),
-				Font = Enum.Font.GothamBlack,
-				TextSize = 13,
+				Text = "",
 				AutoButtonColor = false,
 			}, { corner(5), stroke("Muted", 1, 0.2) })
+			if it.d then
+				makeIcon(chk, "Sucesso", 14, "OnAccent", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5) })
+			end
 			chk.MouseButton1Click:Connect(function()
 				it.d = not it.d
 				commit()
@@ -2604,7 +2661,7 @@ local swRow = new("Frame", {
 	LayoutOrder = nextOrder(pgTools),
 	Size = UDim2.new(1, 0, 0, 86),
 	BackgroundColor3 = R("Row"),
-}, { corner(9), stroke("Border", 1, 0.3) })
+}, { corner(10), stroke("Border", 1, 0.15) })
 local swLabel = label(swRow, "00:00.00", 26, "Text", Enum.Font.GothamBlack, {
 	Position = UDim2.fromOffset(14, 10),
 	Size = UDim2.new(1, -28, 0, 34),
@@ -2743,7 +2800,7 @@ for i, name in ipairs(PRESET_ORDER) do
 		BackgroundColor3 = R("Row"),
 		Text = "",
 		AutoButtonColor = false,
-	}, { corner(9) })
+	}, { corner(10) })
 	local mark = stroke("Accent", 2, 1)
 	mark.Parent = b
 	new("Frame", {
@@ -2932,7 +2989,7 @@ local codeRow = new("Frame", {
 	LayoutOrder = nextOrder(pgConfig),
 	Size = UDim2.new(1, 0, 0, 76),
 	BackgroundColor3 = R("Row"),
-}, { corner(9), stroke("Border", 1, 0.3) })
+}, { corner(10), stroke("Border", 1, 0.15) })
 local codeBox = new("TextBox", {
 	Parent = codeRow,
 	Position = UDim2.fromOffset(8, 8),
@@ -3059,22 +3116,33 @@ local function refreshInfo()
 	local imgOk, imgFail, imgWait, failNames = 0, 0, 0, {}
 	for key, id in pairs(ICONS) do
 		if key ~= "Logo" and id ~= "" then
-			local st = iconLoaded[id]
-			if st == true then
+			local st = iconStatus[id]
+			if st == "Success" then
 				imgOk += 1
-			elseif st == false then
+			elseif st == "Failure" or st == "TimedOut" then
 				imgFail += 1
-				failNames[#failNames + 1] = key
+				local inf = iconInfo[id]
+				local kind = "tipo não consultado"
+				if inf then
+					kind = inf.typeId == 13 and "ID de Decal" or (inf.typeId == 1 and "ID de Imagem" or ("tipo " .. tostring(inf.typeId)))
+				end
+				failNames[#failNames + 1] = key .. " (" .. st .. ", " .. kind .. ")"
 			else
 				imgWait += 1
 			end
 		end
 	end
 	table.sort(failNames)
+	local fixed = 0
+	for _ in pairs(iconAlias) do
+		fixed += 1
+	end
 	assetLbl.Text = "Logo: " .. (ICONS.Logo ~= "" and "imagem (ID configurado)" or "símbolo interno (ID não configurado)")
 		.. "\nÍcones: " .. withId .. " de " .. total .. " com ID; os demais são desenhados pelo script"
 		.. "\nImagens PNG: " .. imgOk .. " carregadas, " .. imgFail .. " falharam, " .. imgWait .. " sem resposta"
-		.. (imgFail > 0 and ("\nDesenho por código no lugar de: " .. table.concat(failNames, ", ")) or "")
+		.. (fixed > 0 and ("\nCorrigidos automaticamente (ID de Decal trocado pelo da Imagem): " .. fixed) or "")
+		.. (imgFail > 0 and ("\nFalharam (ícone com ponto âmbar na interface): " .. table.concat(failNames, ", ")
+			.. "\nSe forem Imagem: deixe os assets em Open Use no Creator Dashboard (Asset Privacy).") or "")
 		.. "\nAvatar do criador: " .. avatar
 end
 table.insert(Experience.listeners, refreshInfo)
@@ -3378,6 +3446,89 @@ updateScale()
 selectTab("Inicio")
 
 -- Rede de segurança: o hub sempre abre, mesmo que a abertura falhe ou trave
+-- Diagnóstico e correção automática dos PNGs dos ícones (segundo plano; não trava a interface).
+-- 1) espera o resultado do carregamento; 2) para cada PNG que falhou, consulta o tipo do asset: se o ID
+-- informado é de um DECAL, procura o ID da IMAGEM correspondente (o ImageLabel só usa imagem) e refaz
+-- os ícones; 3) o que continuar falhando fica marcado com ponto âmbar e listado em Info -> Assets.
+task.spawn(function()
+	local function failedIds()
+		local out = {}
+		for _, id in pairs(ICONS) do
+			if id ~= "" and (iconStatus[id] == "Failure" or iconStatus[id] == "TimedOut") then
+				out[id] = true
+			end
+		end
+		return out
+	end
+	local function waitResults()
+		local t0 = os.clock()
+		while os.clock() - t0 < 10 do
+			local pending = false
+			for _, id in pairs(ICONS) do
+				if id ~= "" and iconStatus[id] == nil then
+					pending = true
+					break
+				end
+			end
+			if not pending then
+				return
+			end
+			task.wait(0.5)
+		end
+	end
+	local function getInfo(n)
+		local ok, res = pcall(function()
+			return MarketplaceService:GetProductInfo(n, Enum.InfoType.Asset)
+		end)
+		return ok and res or nil
+	end
+	waitResults()
+	local failed = failedIds()
+	if next(failed) then
+		local changed = false
+		for id in pairs(failed) do
+			local n = tonumber(string.match(id, "%d+"))
+			local inf = n and getInfo(n)
+			task.wait(0.25)
+			if inf then
+				iconInfo[id] = { typeId = inf.AssetTypeId, name = inf.Name }
+				if inf.AssetTypeId == 13 then -- 13 = Decal
+					for _, delta in ipairs({ -1, 1, -2, 2, -3, 3, -4, 4 }) do
+						local cand = getInfo(n + delta)
+						task.wait(0.25)
+						if cand and cand.AssetTypeId == 1 -- 1 = Image
+							and cand.Name == inf.Name
+							and cand.Creator and inf.Creator and cand.Creator.Id == inf.Creator.Id
+						then
+							iconAlias[id] = "rbxassetid://" .. (n + delta)
+							iconStatus[id] = nil
+							iconLoaded[id] = nil
+							changed = true
+							break
+						end
+					end
+				end
+			end
+		end
+		if changed then
+			for box in pairs(Icons.boxes) do
+				local key = box:GetAttribute("IconKey")
+				if key and box.Parent and iconAlias[ICONS[key]] then
+					setIconKey(box, key)
+				end
+			end
+			waitResults()
+		end
+		local remaining = 0
+		for _ in pairs(failedIds()) do
+			remaining += 1
+		end
+		if remaining > 0 then
+			notify(remaining .. " PNG(s) de ícone não carregaram. Veja Info > Assets.", "Aviso")
+		end
+	end
+end)
+
 task.delay(CONFIG.SplashTime + 16, function()
 	if busy then
 		destroyIntro()
